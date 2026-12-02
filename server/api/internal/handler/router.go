@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"kanshan.local/api/internal/provider"
 )
 
-func NewRouter(db *sql.DB) *gin.Engine {
+func NewRouter(db *sql.DB, client *provider.Client) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.GET("/api/v1/health", func(c *gin.Context) {
@@ -21,5 +22,7 @@ func NewRouter(db *sql.DB) *gin.Engine {
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+	routes := registerLearning(router, &learningAPI{db: db, planner: client})
+	registerChat(routes, db, client)
 	return router
 }

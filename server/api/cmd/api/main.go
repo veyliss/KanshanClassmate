@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kanshan.local/api/internal/handler"
+	"kanshan.local/api/internal/provider"
 	"kanshan.local/api/internal/repository"
 )
 
@@ -33,13 +34,17 @@ func run() error {
 	}
 	defer db.Close()
 
+	if err := repository.RecoverInterrupted(ctx, db); err != nil {
+		return err
+	}
+
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:18080"
 	}
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           handler.NewRouter(db),
+		Handler:           handler.NewRouter(db, provider.FromEnv()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	stopped := make(chan error, 1)

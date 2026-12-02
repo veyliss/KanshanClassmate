@@ -1,0 +1,274 @@
+package repository
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"time"
+
+	"kanshan.local/api/internal/provider"
+)
+
+type ChatMessage struct {
+	ID        string            `json:"id"`
+	RequestID string            `json:"request_id"`
+	StepID    string            `json:"step_id,omitempty"`
+	Role      string            `json:"role"`
+	Content   string            `json:"content"`
+	Status    string            `json:"status"`
+	State     string            `json:"companion_state,omitempty"`
+	Sources   []provider.Source `json:"sources"`
+	CreatedAt string            `json:"created_at"`
+}
+
+type ChatRound struct {
+	UserMessageID string
+	Reply         ChatMessage
+}
+
+var ErrReplyBusy = errors.New("conversation has a pending reply")
+var ErrReplyConflict = errors.New("message key belongs to another input")
+
+// Called once before accepting requests in the single-writer service.
+func RecoverInterrupted(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, "UPDATE messages SET status='failed' WHERE status='streaming'")
+	return err
+}
+
+func chatGoal(ctx context.Context, tx *sql.Tx, userID, conversationID string) (string, error) {
+	var goalID string
+	err := tx.QueryRowContext(ctx, "SELECT goal_id FROM conversations WHERE user_id=? AND id=?", userID, conversationID).Scan(&goalID)
+	return goalID, err
+}
+
+// Reading messages and sources in one query keeps their state consistent at the point of the snapshot.
+func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) ([]ChatMessage, error) {
+	query := `SELECT m.id,m.request_id,COALESCE(m.step_id,''),m.role,m.content,m.status,COALESCE(m.companion_state,''),
+		strftime('%Y-%m-%dT%H:%M:%SZ',m.created_at),s.id,s.title,s.excerpt,s.url
+		FROM messages m LEFT JOIN source_refs s ON s.message_id=m.id WHERE m.conversation_id=?`
+	args := []any{conversationID}
+	if key != "" {
+		query += " AND m.request_id=?"
+		args = append(args, key)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY m.sequence,s.rowid", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []ChatMessage{}
+	for rows.Next() {
+		var m ChatMessage
+		var id, title, excerpt, link sql.NullString
+		err = rows.Scan(&m.ID, &m.RequestID, &m.StepID, &m.Role, &m.Content, &m.Status, &m.State, &m.CreatedAt, &id, &title, &excerpt, &link)
+		if err != nil {
+			return nil, err
+		}
+		if len(result) == 0 || result[len(result)-1].ID != m.ID {
+			m.Sources = []provider.Source{}
+			result = append(result, m)
+		}
+		if id.Valid {
+			last := &result[len(result)-1]
+			last.Sources = append(last.Sources, provider.Source{ID: id.String, Title: title.String, Excerpt: excerpt.String, URL: link.String, Provider: "zhihu"})
+		}
+	}
+	return result, rows.Err()
+}
+
+func ChatHistory(ctx context.Context, db *sql.DB, userID, conversationID string) ([]ChatMessage, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err = chatGoal(ctx, tx, userID, conversationID); err != nil {
+		return nil, err
+	}
+	return readMessages(ctx, tx, conversationID, "")
+}
+
+func replyStep(ctx context.Context, tx *sql.Tx, goalID, requested string) (string, error) {
+	var id string
+	if requested != "" {
+		err := tx.QueryRowContext(ctx, "SELECT id FROM learning_steps WHERE goal_id=? AND id=?", goalID, requested).Scan(&id)
+		return id, err
+	}
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT s.id FROM learning_steps s
+		LEFT JOIN learning_records r ON r.step_id=s.id WHERE s.goal_id=? AND r.step_id IS NULL ORDER BY s.position LIMIT 1),'')`, goalID).Scan(&id)
+	return id, err
+}
+
+func StartReply(ctx context.Context, db *sql.DB, userID, conversationID, key, content, stepID string) (round ChatRound, err error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return round, err
+	}
+	defer tx.Rollback()
+	goalID, err := chatGoal(ctx, tx, userID, conversationID)
+	if err != nil {
+		return round, err
+	}
+	existing, err := readMessages(ctx, tx, conversationID, key)
+	if err != nil {
+		return round, err
+	}
+	if len(existing) > 0 {
+		if len(existing) != 2 || existing[0].Role != "user" || existing[1].Role != "assistant" {
+			return round, errors.New("incomplete message pair")
+		}
+		if existing[0].Content != content || (stepID != "" && stepID != existing[0].StepID) {
+			return round, ErrReplyConflict
+		}
+		round = ChatRound{UserMessageID: existing[0].ID, Reply: existing[1]}
+		if round.Reply.Status == "completed" {
+			return round, nil
+		}
+	}
+	var busy bool
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND status='streaming')", conversationID).Scan(&busy)
+	if err != nil {
+		return round, err
+	}
+	if busy {
+		return round, ErrReplyBusy
+	}
+	if len(existing) == 0 {
+		stepID, err = replyStep(ctx, tx, goalID, stepID)
+		if err != nil {
+			return round, err
+		}
+		round.UserMessageID = rand.Text()
+		round.Reply = ChatMessage{ID: rand.Text(), RequestID: key, StepID: stepID, Role: "assistant", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+		_, err = tx.ExecContext(ctx, `INSERT INTO messages(id,conversation_id,request_id,step_id,role,content,status,created_at) VALUES
+		(?,?,?,NULLIF(?,''),'user',?,'completed',?),(?,?,?,NULLIF(?,''),'assistant','','streaming',?)`,
+			round.UserMessageID, conversationID, key, stepID, content, round.Reply.CreatedAt, round.Reply.ID, conversationID, key, stepID, round.Reply.CreatedAt)
+	} else {
+		// Messages from before migration 003 did not record a stage. Bind the first retry.
+		if round.Reply.StepID == "" {
+			round.Reply.StepID, err = replyStep(ctx, tx, goalID, "")
+			if err != nil {
+				return round, err
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE messages SET step_id=NULLIF(?,'') WHERE conversation_id=? AND request_id=?", round.Reply.StepID, conversationID, key); err != nil {
+				return round, err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM source_refs WHERE message_id=?", round.Reply.ID); err != nil {
+			return round, err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE messages SET content='',status='streaming',companion_state=NULL WHERE id=?", round.Reply.ID)
+	}
+	if err != nil {
+		return round, err
+	}
+	round.Reply.Status = "streaming"
+	round.Reply.Content = ""
+	round.Reply.State = ""
+	round.Reply.Sources = []provider.Source{}
+	return round, tx.Commit()
+}
+
+func SaveChatSources(ctx context.Context, db *sql.DB, messageID string, sources []provider.Source) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i := range sources {
+		source := &sources[i]
+		// A source can appear in several answers. Its persisted ID identifies this citation.
+		source.ID = rand.Text()
+		_, err = tx.ExecContext(ctx, "INSERT INTO source_refs(id,message_id,title,excerpt,url) VALUES(?,?,?,?,?)", source.ID, messageID, source.Title, source.Excerpt, source.URL)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type ChatMemory struct{ Kind, Key, Content string }
+
+func FinishReply(ctx context.Context, db *sql.DB, userID string, reply ChatMessage, memory *ChatMemory) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "UPDATE messages SET content=?,status=?,companion_state=? WHERE id=? AND status='streaming'", reply.Content, reply.Status, reply.State, reply.ID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.New("reply is no longer pending")
+	}
+	if memory != nil && reply.Status == "completed" {
+		_, err = tx.ExecContext(ctx, `INSERT INTO memories(id,user_id,kind,key,content)
+		SELECT ?,u.id,?,?,? FROM users u JOIN conversations c ON c.user_id=u.id
+		JOIN messages m ON m.conversation_id=c.id WHERE m.id=? AND u.id=? AND m.sequence>u.context_after_sequence
+		ON CONFLICT(user_id,kind,key) DO UPDATE SET content=excluded.content,updated_at=CURRENT_TIMESTAMP`, rand.Text(), memory.Kind, memory.Key, memory.Content, reply.ID, userID)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type Lesson struct {
+	Goal     string   `json:"goal"`
+	Stage    string   `json:"current_stage"`
+	Task     string   `json:"task"`
+	Memories []string `json:"memories,omitempty"`
+}
+
+func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requestID string) (Lesson, []provider.Turn, error) {
+	var lesson Lesson
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return lesson, nil, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `SELECT g.input,COALESCE(s.title,''),COALESCE(s.description,'')
+	FROM conversations c JOIN learning_goals g ON g.id=c.goal_id
+	JOIN messages m ON m.conversation_id=c.id AND m.request_id=? AND m.role='user'
+	LEFT JOIN learning_steps s ON s.id=m.step_id AND s.goal_id=g.id
+	WHERE c.id=? AND c.user_id=?`, requestID, conversationID, userID).Scan(&lesson.Goal, &lesson.Stage, &lesson.Task)
+	if err != nil {
+		return lesson, nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT content FROM memories WHERE user_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 12", userID)
+	if err != nil {
+		return lesson, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var content string
+		if err = rows.Scan(&content); err != nil {
+			return lesson, nil, err
+		}
+		lesson.Memories = append(lesson.Memories, content)
+	}
+	if err = rows.Err(); err != nil {
+		return lesson, nil, err
+	}
+	// Only complete pairs preceding this request are suitable as teaching history.
+	rows, err = tx.QueryContext(ctx, `SELECT role,content FROM (SELECT m.role,substr(m.content,1,2000) content,m.sequence
+		FROM messages m WHERE m.conversation_id=? AND m.status='completed' AND m.sequence>(SELECT context_after_sequence FROM users WHERE id=?) AND m.sequence<(
+		SELECT sequence FROM messages WHERE conversation_id=m.conversation_id AND request_id=? AND role='user')
+		AND EXISTS(SELECT 1 FROM messages a WHERE a.conversation_id=m.conversation_id AND a.request_id=m.request_id
+		AND a.role='assistant' AND a.status='completed') ORDER BY m.sequence DESC LIMIT 12) ORDER BY sequence`, conversationID, userID, requestID)
+	if err != nil {
+		return lesson, nil, err
+	}
+	defer rows.Close()
+	var history []provider.Turn
+	for rows.Next() {
+		var m provider.Turn
+		if err = rows.Scan(&m.Role, &m.Content); err != nil {
+			return lesson, nil, err
+		}
+		history = append(history, m)
+	}
+	return lesson, history, rows.Err()
+}

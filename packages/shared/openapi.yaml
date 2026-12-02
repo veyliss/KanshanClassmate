@@ -3,7 +3,7 @@ info:
   title: 看山同学 API
   version: 0.1.0
   description: |
-    /health 已实现，其余操作为 MVP 开发契约。Web 和 Electron 渲染页均通过同源 /api 访问。
+    本地实现覆盖以下操作，模型与知乎真实联调需配置服务端凭证。Web 和 Electron 渲染页均通过同源 /api 访问。
     服务端从 Cookie 识别用户，并检验资源归属。访问他人的资源与访问不存在的资源使用相同响应。
 servers:
   - url: /api/v1
@@ -45,7 +45,7 @@ paths:
           description: 匿名身份就绪
           headers:
             Set-Cookie:
-              description: 新建或续期时发送持久 Cookie，Max-Age 由服务端管理。
+              description: 新建时发送 30 天持久 Cookie，服务端按身份创建时间校验有效期。
               schema: {type: string}
               example: kanshan_session=opaque-token; Path=/api/v1; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax
           content:
@@ -130,7 +130,8 @@ paths:
         使用 fetch POST 读取 text/event-stream。先提交用户消息和状态为 streaming 的助手消息，然后发送 meta。
         同一会话同时只生成一轮。已完成的同键请求重放持久化回复，未结束的请求返回 409。
         断线或下游出错时保存可用文本、保留用户消息，将助手消息标记 failed；恢复时以 GET 历史为准。
-        同键同内容重试失败轮次时复用原来的消息 ID，以新答案覆盖该轮草稿。
+        每轮可指定当前会话目标下的 step_id，包括已完成的阶段。首次省略时使用当时首个未完成阶段。
+        同键重试复用原阶段和消息 ID，以新答案覆盖失败草稿。已使用的键若改传其他阶段或内容则返回 409。
         delta 表示文本增量，客户端以 done.message 替换草稿。服务端在完成持久化后发送 done。
         知识讲解可通过 sources 返回真实知乎结果。用户表达疲惫时可直接发出 sleepy 状态并回应。
       parameters:
@@ -144,6 +145,7 @@ paths:
               required: [content]
               properties:
                 content: {type: string, minLength: 1, maxLength: 8000}
+                step_id: {$ref: '#/components/schemas/Id'}
       responses:
         '200':
           description: |
@@ -242,7 +244,7 @@ paths:
     delete:
       operationId: deleteMemory
       summary: 删除一条长期记忆
-      description: 从该用户的长期记忆和后续模型上下文中移除这条记录。重复删除返回 204。
+      description: 从长期记忆中删除记录，并从后续教学上下文中排除删除前的对话，聊天历史仍可查看。重复删除返回 204。
       responses:
         '204': {description: 当前用户名下已无此记忆记录}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -305,6 +307,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Id'}
         request_id: {type: string, description: 本轮请求的 Idempotency-Key}
+        step_id: {$ref: '#/components/schemas/Id', description: 本轮教学使用的阶段。旧消息或没有未完成阶段时可省略。}
         role: {type: string, enum: [user, assistant]}
         content: {type: string}
         status: {type: string, enum: [streaming, completed, failed]}

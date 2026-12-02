@@ -10,6 +10,12 @@ import (
 //go:embed 001_initial.sql
 var initialSchema string
 
+//go:embed 002_memory_context.sql
+var memoryContextSchema string
+
+//go:embed 003_message_step.sql
+var messageStepSchema string
+
 // Apply installs the schema and its version together in one transaction.
 func Apply(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -22,18 +28,17 @@ func Apply(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	switch version {
-	case 0:
-		if _, err := tx.ExecContext(ctx, initialSchema); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 1"); err != nil {
-			return err
-		}
-	case 1:
-		// Already at the current version.
-	default:
+	steps := []string{initialSchema, memoryContextSchema, messageStepSchema}
+	if version < 0 || version > len(steps) {
 		return fmt.Errorf("unsupported database schema version %d", version)
+	}
+	for i := version; i < len(steps); i++ {
+		if _, err := tx.ExecContext(ctx, steps[i]); err != nil {
+			return fmt.Errorf("apply migration %d: %w", i+1, err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

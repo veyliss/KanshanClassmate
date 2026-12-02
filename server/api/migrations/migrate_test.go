@@ -1,0 +1,48 @@
+package migrations
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
+
+func TestUpgradeExistingVersionOneMemory(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "existing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.ExecContext(ctx, initialSchema); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO users(id,session_token_hash) VALUES ('learner',randomblob(32));
+	INSERT INTO memories(id,user_id,kind,key,content) VALUES('m','learner','preference','style','先举例');
+	INSERT INTO learning_goals(id,user_id,client_request_id,input) VALUES('g','learner','key','学 Go');
+	INSERT INTO conversations(id,user_id,goal_id) VALUES('c','learner','g');
+	INSERT INTO messages(id,conversation_id,request_id,role,content,status) VALUES('old','c','old-key','user','继续','completed');
+	PRAGMA user_version=1;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var after, version int
+	var content string
+	if err = db.QueryRowContext(ctx, "SELECT u.context_after_sequence,m.content FROM users u JOIN memories m ON m.user_id=u.id WHERE u.id='learner'").Scan(&after, &content); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	var legacyStep sql.NullString
+	if err = db.QueryRowContext(ctx, "SELECT step_id FROM messages WHERE id='old'").Scan(&legacyStep); err != nil {
+		t.Fatal(err)
+	}
+	if version != 3 || after != 0 || content != "先举例" || legacyStep.Valid {
+		t.Fatalf("unexpected upgraded data: %d %d %q", version, after, content)
+	}
+}

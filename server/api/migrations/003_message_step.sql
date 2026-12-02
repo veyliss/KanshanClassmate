@@ -1,0 +1,1 @@
+ALTER TABLE messages ADD COLUMN step_id TEXT REFERENCES learning_steps(id) ON DELETE SET NULL;
