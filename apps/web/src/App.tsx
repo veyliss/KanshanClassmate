@@ -9,47 +9,15 @@ import {
   type Goal,
   type Home,
 } from './api'
-import { Companion } from './Companion'
+import { GoalForm } from './GoalForm'
+import { Cover, FootprintSummary, Progress, Roadmap } from './StudyOverview'
+import { Icon } from './Icon'
+import { navigation, Sidebar, MobilePartnerButton, PartnerDialog, viewFromURL, type View } from './WorkspaceNavigation'
 import { Growth } from './Growth'
 import { Learn } from './Learn'
 import { Memories } from './Memories'
 
-type View = 'home' | 'roadmap' | 'learn' | 'growth' | 'settings'
-
-const navigation: { id: View; name: string; short: string; path: string }[] = [
-  {
-    id: 'home',
-    name: '今日学习',
-    short: '今日',
-    path: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
-  },
-  {
-    id: 'roadmap',
-    name: '学习路径',
-    short: '路径',
-    path: 'M8 4h12M8 12h9M8 20h12M3 4h.01M3 12h.01M3 20h.01',
-  },
-  {
-    id: 'learn',
-    name: '学习空间',
-    short: '学习',
-    path: 'M12 5v16M12 5C9 3 5 3 2 4v15c3-1 7-1 10 2 3-3 7-3 10-2V4c-3-1-7-1-10 1Z',
-  },
-  {
-    id: 'growth',
-    name: '成长记录',
-    short: '成长',
-    path: 'M4 20h16M6 15v-3M12 15V8M18 15V4',
-  },
-  {
-    id: 'settings',
-    name: '记忆管理',
-    short: '记忆',
-    path: 'M5 3h14v18H5ZM9 7h6M9 11h6M9 15h3',
-  },
-]
 const pendingKey = 'kanshan.pending-goal'
-const suggestions = ['从零理解 RAG', '学会 Go 并发编程', '入门机器学习']
 
 function readPending(): { title: string; key: string } | null {
   try {
@@ -60,55 +28,50 @@ function readPending(): { title: string; key: string } | null {
   }
 }
 
-function Progress({ goal }: { goal: Goal }) {
-  const completed = goal.steps.filter(item => item.completed).length
-
-  return (
-    <div className="goal-progress">
-      <div>
-        <span>学习进度</span>
-        <span>
-          {completed}
-          <span className="progress-divider"> / {goal.steps.length} 个阶段</span>
-        </span>
-      </div>
-      <progress value={completed} max={goal.steps.length} aria-label={`${goal.title}的学习进度`} />
-    </div>
-  )
+function savedSelection(key: 'goalID' | 'stepID'): string | null {
+  const value = history.state?.kanshan?.[key]
+  return typeof value === 'string' ? value : null
 }
 
 export function App() {
-  const [view, setView] = useState<View>(() => (
-    new URLSearchParams(location.search).get('tab') === 'learn' ? 'learn' : 'home'
-  ))
+  const [view, setView] = useState<View>(viewFromURL)
   const [home, setHome] = useState<Home | null>(null)
-  const [goalID, setGoalID] = useState<string | null>(null)
-  const [stepID, setStepID] = useState<string | null>(null)
+  const [goalID, setGoalID] = useState(() => savedSelection('goalID'))
+  const [stepID, setStepID] = useState(() => savedSelection('stepID'))
   const [title, setTitle] = useState(() => readPending()?.title || '')
   const [newGoalOpen, setNewGoalOpen] = useState(() => !!readPending())
+  const [goalFocus, setGoalFocus] = useState(0)
+  const [partnerOpen, setPartnerOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [completing, setCompleting] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [goalError, setGoalError] = useState('')
   const [syncError, setSyncError] = useState('')
   const [notice, setNotice] = useState('')
   const [nextStage, setNextStage] = useState<{ goalID: string; stepID: string } | null>(null)
   const [state, setState] = useState<CompanionState>('idle')
-  const [focusVersion, setFocusVersion] = useState(0)
+  const [focusVersion, setFocusVersion] = useState(() => window.kanshanDesktop && viewFromURL() === 'learn' ? 1 : 0)
   const [promptRequest, setPromptRequest] = useState<{ id: number; text: string }>()
   const pending = useRef(readPending())
   const promptID = useRef(0)
   const goalInput = useRef<HTMLTextAreaElement>(null)
+  const workspace = useRef<HTMLElement>(null)
+  const previousView = useRef(view)
+  const handledGoalFocus = useRef(0)
+  const initialization = useRef(0)
+  const homeRequest = useRef(0)
   const mounted = useRef(true)
   const navigationVersion = useRef(0)
-  const goal = home?.goals.find(item => item.id === goalID) || null
+  const goal = home?.goals.find(item => item.id === goalID) || home?.goals.find(item => item.id === home.current_goal_id) || null
   const nextStep = goal?.steps.find(item => !item.completed)
   const step = goal?.steps.find(item => item.id === stepID) || nextStep || goal?.steps[0]
   const today = new Date()
 
-  const navigate = useCallback((next: View) => {
+  const showView = useCallback((next: View) => {
     navigationVersion.current += 1
     setView(next)
+    setPartnerOpen(false)
     setError('')
     setNotice('')
     setNextStage(null)
@@ -116,13 +79,61 @@ export function App() {
     setState('idle')
   }, [])
 
-  const loadHome = useCallback(async (preferred?: string) => {
+  const navigate = useCallback((next: View) => {
+    if (viewFromURL() !== next) {
+      const url = new URL(location.href)
+      if (next === 'home') url.searchParams.delete('tab')
+      else url.searchParams.set('tab', next)
+      history.pushState(null, '', url)
+    }
+    showView(next)
+  }, [showView])
+
+  useEffect(() => {
+    const restore = () => {
+      setGoalID(savedSelection('goalID'))
+      setStepID(savedSelection('stepID'))
+      showView(viewFromURL())
+    }
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [showView])
+
+  useEffect(() => {
+    if (previousView.current !== view) {
+      workspace.current?.focus({ preventScroll: true })
+      previousView.current = view
+    }
+    window.scrollTo(0, 0)
+  }, [view])
+
+  useEffect(() => {
+    if (!home) return
+    history.replaceState({ ...history.state, kanshan: { goalID: goal?.id ?? null, stepID } }, '')
+  }, [home, goal?.id, stepID, view])
+
+  useEffect(() => {
+    if (goalInput.current && goalFocus !== handledGoalFocus.current) {
+      handledGoalFocus.current = goalFocus
+      goalInput.current.focus()
+    }
+  }, [goalFocus, newGoalOpen, view, loading])
+
+  function newGoal() {
+    navigate('home')
+    setNewGoalOpen(true)
+    setGoalFocus(value => value + 1)
+  }
+
+  const loadHome = useCallback(async (preferred?: string, version = navigationVersion.current) => {
+    const request = ++homeRequest.current
     const data = await api<Home>('/home')
-    if (!mounted.current) return
+    if (!mounted.current || request !== homeRequest.current) return
     setHome(data)
     setSyncError('')
     setGoalID(previous => (
-      preferred || (data.goals.some(item => item.id === previous) ? previous : data.current_goal_id)
+      (version === navigationVersion.current && preferred) ||
+      (data.goals.some(item => item.id === previous) ? previous : data.current_goal_id)
     ))
     return data
   }, [])
@@ -141,17 +152,19 @@ export function App() {
   }, [loadHome, navigate])
 
   const initialize = useCallback(async () => {
+    const request = ++initialization.current
     setLoading(true)
     setError('')
     setSyncError('')
     setPromptRequest(undefined)
     try {
       await ensureSession()
+      if (request !== initialization.current || !mounted.current) return
       await loadHome()
     } catch (cause) {
-      if (mounted.current) setError(errorMessage(cause))
+      if (mounted.current && request === initialization.current) setError(errorMessage(cause))
     } finally {
-      if (mounted.current) setLoading(false)
+      if (mounted.current && request === initialization.current) setLoading(false)
     }
   }, [loadHome])
 
@@ -177,6 +190,7 @@ export function App() {
 
   function selectGoal(id: string) {
     navigationVersion.current += 1
+    setState('idle')
     setGoalID(id)
     setStepID(null)
     setPromptRequest(undefined)
@@ -225,11 +239,6 @@ export function App() {
     setNextStage(null)
   }
 
-  function chooseSuggestion(suggestion: string) {
-    setTitle(suggestion)
-    goalInput.current?.focus()
-  }
-
   function openRoadmap(id: string) {
     selectGoal(id)
     navigate('roadmap')
@@ -247,7 +256,9 @@ export function App() {
     } catch {
       // The in-memory request still preserves retries.
     }
+    const requestVersion = navigationVersion.current
     setCreating(true)
+    setGoalError('')
     setError('')
     setState('thinking')
     try {
@@ -256,17 +267,18 @@ export function App() {
         headers: { 'Idempotency-Key': pending.current.key },
         body: JSON.stringify({ title: input }),
       })
-      const data = await loadHome(created.id)
-      if (data) {
-        pending.current = null
-        try {
-          sessionStorage.removeItem(pendingKey)
-        } catch {
-          // Optional request recovery storage.
-        }
-        setTitle('')
+      const data = await loadHome(created.id, requestVersion)
+      if (!mounted.current) return
+      pending.current = null
+      try {
+        sessionStorage.removeItem(pendingKey)
+      } catch {
+        // Optional request recovery storage.
+      }
+      setTitle('')
+      setNewGoalOpen(false)
+      if (data && requestVersion === navigationVersion.current) {
         setStepID(null)
-        setNewGoalOpen(false)
         navigate('roadmap')
         setState('curious')
       }
@@ -274,8 +286,9 @@ export function App() {
       try {
         await recoverSession(cause)
       } catch (failure) {
-        setError(errorMessage(failure))
-        setState('encouraging')
+        if (!mounted.current) return
+        setGoalError(errorMessage(failure))
+        if (requestVersion === navigationVersion.current) setState('encouraging')
       }
     } finally {
       if (mounted.current) setCreating(false)
@@ -338,387 +351,97 @@ export function App() {
     }
   }
 
-  const goalForm = (
-    <form className="goal-form" onSubmit={createGoal} aria-busy={creating}>
-      <label htmlFor="goal">你想学会什么？</label>
-      <textarea
-        ref={goalInput}
-        id="goal"
-        value={title}
-        onChange={event => setTitle(event.target.value)}
-        maxLength={500}
-        rows={3}
-        disabled={creating}
-        placeholder="比如，学会 Go 并发，做出自己的服务。"
-        required
-        aria-describedby="goal-hint"
-      />
-      <div className="goal-suggestions" aria-label="试试这些目标">
-        {suggestions.map(suggestion => (
-          <button
-            type="button"
-            key={suggestion}
-            disabled={creating}
-            onClick={() => chooseSuggestion(suggestion)}
-          >
-            {suggestion}
-            <span aria-hidden="true">↗</span>
-          </button>
-        ))}
-      </div>
-      <div className="form-actions">
-        <span id="goal-hint">拆成 3～5 个阶段，一次学懂一点。</span>
-        <button type="submit" className="primary" disabled={creating || !title.trim()}>
-          {creating ? '看山正在安排…' : '生成学习路径'}
-          <span aria-hidden="true">{creating ? '…' : '→'}</span>
-        </button>
-      </div>
-    </form>
-  )
-
-  const isLearning = view === 'learn' && goal && step
+  const goalForm = <GoalForm title={title} onTitle={value => { setTitle(value); setGoalError('') }} onSubmit={createGoal} creating={creating}
+    inputRef={goalInput} error={goalError} />
+  const isLearning = view === 'learn' && !loading && !!step
+  const showPicker = !!goal && (view === 'learn' || (view === 'roadmap' && (home?.goals.length ?? 0) > 1))
+  const goalPicker = showPicker && home && goal && (home.goals.length > 1 ? (
+    <label className="goal-picker"><Icon name="flag" size={15} />
+      <span className="visually-hidden">当前目标</span>
+      <select value={goal.id} onChange={event => selectGoal(event.target.value)}>
+        {home.goals.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select><Icon name="chevronDown" size={13} />
+    </label>
+  ) : (
+    <button className="goal-context-link" aria-label={'查看学习路径：' + goal.title} title={goal.title} onClick={() => openRoadmap(goal.id)}>
+      <Icon name="route" size={16} /><span>{goal.title}</span><Icon name="chevronRight" size={13} />
+    </button>
+  ))
+  const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(today)
 
   return (
     <div className={'app-shell' + (isLearning ? ' is-learning' : '')} data-view={view}>
       <a className="skip-link" href="#workspace">跳到学习内容</a>
-      <aside className="sidebar">
-        <a
-          className="brand"
-          href="#home"
-          onClick={event => {
-            event.preventDefault()
-            navigate('home')
-          }}
-        >
-          看山同学
-          <span>你的学习伙伴</span>
-        </a>
-        <nav aria-label="学习导航">
-          {navigation.map(item => (
-            <button
-              type="button"
-              key={item.id}
-              aria-label={item.name}
-              aria-current={view === item.id ? 'page' : undefined}
-              onClick={() => navigate(item.id)}
-            >
-              <svg
-                width="19"
-                height="19"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d={item.path} />
-              </svg>
-              <span className="nav-name">{item.name}</span>
-              <span className="nav-short" aria-hidden="true">{item.short}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-footer">
-          <span className="presence-dot" aria-hidden="true" />
-          学习空间
-          {home && <span className="sidebar-xp">{home.total_xp} XP</span>}
-        </div>
-      </aside>
-
-      <main className="main-content" id="workspace" tabIndex={-1}>
-        <header className="page-heading">
+      <Sidebar view={view} navigate={navigate} state={state} openPartner={() => setPartnerOpen(true)} />
+      <main ref={workspace} className="main-content" id="workspace" tabIndex={-1}>
+        {!isLearning && <header className="page-heading">
           <h1>{navigation.find(item => item.id === view)?.name}</h1>
-          <time dateTime={today.toLocaleDateString('en-CA')}>
-            {new Intl.DateTimeFormat('zh-CN', {
-              month: 'long',
-              day: 'numeric',
-              weekday: 'short',
-            }).format(today)}
-          </time>
-        </header>
-
-        {error && (
-          <div className="error" role="alert">
-            {error}
-            <button type="button" onClick={() => void initialize()}>
-              {home ? '刷新进度' : '重新连接'}
-            </button>
+          <div className="page-tools">
+            {goalPicker || (<time dateTime={today.toLocaleDateString('en-CA')}><Icon name="calendar" size={16} />{date}</time>)}
+            <MobilePartnerButton openPartner={() => setPartnerOpen(true)} />
           </div>
-        )}
-        {syncError && (
-          <div className="error" role="alert">
-            阶段已保存，累计经验暂未同步。{syncError}
-            <button type="button" disabled={loading} onClick={() => void initialize()}>
-              重新同步
-            </button>
-          </div>
-        )}
-        {notice && (
-          <div className="notice" role="status">
-            <span>{notice}</span>
-            {nextStage && (
-              <button
-                type="button"
-                onClick={() => continueTo(nextStage.goalID, nextStage.stepID)}
-              >
-                下一阶段 →
-              </button>
-            )}
-            <button
-              className="dismiss-notice"
-              type="button"
-              aria-label="关闭提示"
-              onClick={dismissNotice}
-            >
-              ×
-            </button>
-          </div>
-        )}
+        </header>}
 
-        {loading && (
-          <div className="workspace-loading" role="status">
-            <span className="loading-mark" />
-            正在找回你的学习进度…
-          </div>
-        )}
-        {!loading && !home && (
-          <section className="empty">
-            <h2>暂时没有连上学习空间</h2>
-            <p>重新连接后，就能继续查看你的学习记录。</p>
-          </section>
-        )}
-        {!loading && home && (
-          <div className="view-content" key={view}>
-            {(view === 'roadmap' || view === 'learn') && home.goals.length > 0 && (
-              <label className="goal-picker">
-                当前目标
-                <select value={goalID || ''} onChange={event => selectGoal(event.target.value)}>
-                  {home.goals.map(item => (
-                    <option key={item.id} value={item.id}>{item.title}</option>
-                  ))}
-                </select>
-              </label>
-            )}
+        {error && <div className="error" role="alert"><span>{error}</span>
+          <button type="button" onClick={() => void initialize()}>{home ? '刷新进度' : '重新连接'}</button>
+        </div>}
+        {syncError && <div className="error" role="alert"><span>阶段已保存，累计经验暂未同步。{syncError}</span>
+          <button type="button" disabled={loading} onClick={() => void initialize()}>重新同步</button>
+        </div>}
+        {notice && <div className="notice" role="status">
+          <span>{notice}</span>
+          {nextStage && <button onClick={() => continueTo(nextStage.goalID, nextStage.stepID)}>下一阶段<Icon name="arrowRight" size={14} /></button>}
+          <button aria-label="关闭提示" onClick={dismissNotice}><Icon name="x" size={15} /></button>
+        </div>}
 
-            {view === 'home' && (
-              <div className="home-view">
-                <section className="intro">
-                  <h2>{goal ? '接着上次，学一点。' : '今天，想学会什么？'}</h2>
-                  <p>
-                    {goal
-                      ? '看山记得你的进度，下一步已经在这里。'
-                      : '把想探索的知识告诉看山，一起找到第一步。'}
-                  </p>
-                </section>
-
-                {goal && (
-                  <section className="resume-learning" aria-labelledby="resume-title">
-                    <div className="resume-context">
-                      <span>{nextStep ? '下一阶段' : '已经走完的路径'}</span>
-                      <span>{goal.title}</span>
-                    </div>
-                    <h2 id="resume-title">{nextStep?.title || '学过的知识，值得再看看。'}</h2>
-                    <p className="resume-description">
-                      {nextStep?.description || '所有阶段都已完成。回到学习空间，整理思路或继续追问。'}
-                    </p>
-                    <div className="resume-actions">
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => beginLearning(nextStep?.id || goal.steps[0]?.id)}
-                      >
-                        {nextStep ? '继续这一阶段' : '回顾学习'}
-                        <span aria-hidden="true">→</span>
-                      </button>
-                      <button type="button" className="text-button" onClick={() => navigate('roadmap')}>
-                        查看完整路径
-                      </button>
-                    </div>
-                    <Progress goal={goal} />
-                  </section>
-                )}
-
-                {goal ? (
-                  <details
-                    className="new-goal"
-                    open={newGoalOpen}
-                    onToggle={event => setNewGoalOpen(event.currentTarget.open)}
-                  >
-                    <summary>
-                      <span>
-                        <strong>开始一个新的探索</strong>
-                        <span>有了新的好奇，随时出发。</span>
-                      </span>
-                      <span className="details-plus" aria-hidden="true">+</span>
-                    </summary>
-                    {goalForm}
-                  </details>
-                ) : (
-                  <>
-                    {goalForm}
-                    <div className="learning-promises">
-                      <div>
-                        <span>小步向前</span>
-                        <p>一个目标，拆成清晰的学习阶段。</p>
-                      </div>
-                      <div>
-                        <span>有据可查</span>
-                        <p>结合知乎内容，保留知识出处。</p>
-                      </div>
-                      <div>
-                        <span>下次接着</span>
-                        <p>记住学到哪里，也记住你的习惯。</p>
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {home.goals.length > 1 && (
-                  <section className="other-goals">
-                    <h3>还在探索的目标</h3>
-                    {home.goals.filter(item => item.id !== goalID).map(item => (
-                      <button type="button" key={item.id} onClick={() => openRoadmap(item.id)}>
-                        <span>{item.title}</span>
-                        <span>
-                          {item.steps.filter(stage => stage.completed).length} / {item.steps.length}
-                          <span aria-hidden="true">↗</span>
-                        </span>
-                      </button>
-                    ))}
-                  </section>
-                )}
+        {loading ? <div className="workspace-loading" role="status"><span className="loading-mark" />正在读取学习进度…</div>
+          : !home ? <section className="empty"><Icon name="book" size={30} /><h2>暂时没有连上学习空间</h2><p>重新连接后，可以继续上次的学习。</p></section>
+          : <div className="view-content" key={view}>
+            {view === 'home' && <div className="home-view">
+              <Cover goal={goal} onLearn={beginLearning} />
+              {goal && <section className="home-path">
+                <div className="section-heading">
+                  <div className="section-label"><Icon name="route" /><h2>当前学习路径</h2></div>
+                  <button type="button" className="text-button" onClick={() => openRoadmap(goal.id)}>完整路径<Icon name="arrowRight" size={15} /></button>
+                </div>
+                <h3>{goal.title}</h3><Progress goal={goal} />
+              </section>}
+              {goal && <div className="section-heading new-goal-heading">
+                <button type="button" className="disclosure" aria-expanded={newGoalOpen} aria-controls="create-goal-area"
+                  onClick={() => { setNewGoalOpen(!newGoalOpen); if (!newGoalOpen) setGoalFocus(value => value + 1) }}>
+                  <Icon name={newGoalOpen ? 'x' : 'plus'} size={17} />{newGoalOpen ? '收起新目标' : '新建学习目标'}
+                </button>
+              </div>}
+              <div id="create-goal-area" hidden={!!goal && !newGoalOpen}>
+                {(!goal || newGoalOpen) && goalForm}
               </div>
-            )}
-
-            {view === 'roadmap' && (
-              goal ? (
-                <section className="roadmap-view">
-                  <div className="section-intro">
-                    <h2>{goal.title}</h2>
-                    <p>每个阶段都可以随时开始，也可以回来巩固。</p>
-                  </div>
-                  <Progress goal={goal} />
-                  <ol className="roadmap">
-                    {goal.steps.map((item, index) => {
-                      const isCurrent = item.id === nextStep?.id
-
-                      return (
-                        <li
-                          key={item.id}
-                          className={item.completed ? 'completed' : isCurrent ? 'current' : ''}
-                          aria-current={isCurrent ? 'step' : undefined}
-                        >
-                          <span
-                            className="step-number"
-                            aria-label={'第 ' + (index + 1) + ' 阶段' + (item.completed ? '，已完成' : '')}
-                          >
-                            {item.completed ? '✓' : String(index + 1).padStart(2, '0')}
-                          </span>
-                          <div className="step-body">
-                            <span className="step-status">
-                              {item.completed ? '已经学会' : isCurrent ? '接下来学' : '等待探索'}
-                            </span>
-                            <h3>{item.title}</h3>
-                            <p>{item.description}</p>
-                            <button
-                              type="button"
-                              className={isCurrent ? 'primary' : 'text-button'}
-                              onClick={() => beginLearning(item.id)}
-                            >
-                              {item.completed ? '回顾这一阶段' : '学习这一阶段'}
-                              <span aria-hidden="true">→</span>
-                            </button>
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ol>
-                </section>
-              ) : (
-                <section className="empty">
-                  <h2>从一个小目标开始</h2>
-                  <p>看山会把它拆成一步步可以完成的任务。</p>
-                  {goalForm}
-                </section>
-              )
-            )}
-
-            {view === 'learn' && (
-              goal && step ? (
-                <Learn
-                  key={goal.conversation_id}
-                  focusVersion={focusVersion}
-                  promptRequest={promptRequest}
-                  goal={goal}
-                  step={step}
-                  onState={setState}
-                  onUnauthorized={recoverSession}
-                  completing={completing}
-                  onComplete={() => void completeStep()}
-                />
-              ) : (
-                <section className="empty">
-                  <h2>先告诉看山，你想学什么？</h2>
-                  <p>有了目标，我们就能从第一步聊起。</p>
-                  <button type="button" className="primary" onClick={() => navigate('home')}>
-                    去创建目标
-                    <span aria-hidden="true">→</span>
-                  </button>
-                </section>
-              )
-            )}
-
-            {view === 'growth' && <Growth home={home} onContinue={continueTo} />}
-            {view === 'settings' && <Memories onUnauthorized={recoverSession} />}
-          </div>
-        )}
+              {home.goals.length > 1 && <section className="other-goals">
+                <div className="section-label"><Icon name="flag" /><h2>其他学习目标</h2></div>
+                {home.goals.filter(item => item.id !== goal?.id).map(item =>
+                  <button type="button" key={item.id} onClick={() => openRoadmap(item.id)}>
+                    <strong>{item.title}</strong><span>{item.steps.filter(stage => stage.completed).length} / {item.steps.length} 个阶段</span><Icon name="chevronRight" size={15} />
+                  </button>)}
+              </section>}
+              <FootprintSummary home={home} onOpen={() => navigate('growth')} />
+            </div>}
+            {view === 'roadmap' && (goal
+              ? <Roadmap key={goal.id} goal={goal} onLearn={beginLearning} onNew={newGoal} />
+              : <><div className="empty-intro"><Icon name="route" size={26} /><div><h2>第一条路径，从目标开始</h2><p>生成后，你可以在这里选择阶段、查看进度。</p></div></div>{goalForm}</>)}
+            {view === 'learn' && (goal && step
+              ? <Learn key={goal.conversation_id} onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
+                headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
+                headerActions={goalPicker} goal={goal} step={step} onState={setState} onUnauthorized={recoverSession}
+                completing={completing} onComplete={() => void completeStep()} />
+              : <section className="empty"><Icon name="book" size={31} /><h2>开启第一段学习对话</h2>
+                <p>先定一个目标，再跟看山一起开始第一阶段。</p>
+                <button className="primary" onClick={newGoal}>创建学习目标<Icon name="arrowRight" size={16} /></button></section>)}
+            {view === 'growth' && <Growth home={home} onContinue={continueTo} onCreateGoal={newGoal} />}
+            {view === 'settings' && <Memories onUnauthorized={recoverSession} hasGoals={home.goals.length > 0}
+              onOpenLearning={goal ? () => beginLearning() : newGoal} />}
+          </div>}
       </main>
-
-      <aside className="companion-rail" aria-label="看山陪伴">
-        <div className="companion-presence">
-          <span
-            className={'presence-dot' + (state === 'thinking' ? ' is-thinking' : '')}
-            aria-hidden="true"
-          />
-          {state === 'thinking' ? '看山正在思考' : state === 'sleepy' ? '陪你歇一会儿' : '看山在这里'}
-        </div>
-        <Companion state={state} />
-        <div className="companion-context">
-          {goal ? (
-            <>
-              <span className="eyebrow">一起在学</span>
-              <h2>{goal.title}</h2>
-              <p>{nextStep ? '下一步 · ' + nextStep.title : '每个阶段，都留下了你的足迹。'}</p>
-              <Progress goal={goal} />
-            </>
-          ) : (
-            <>
-              <span className="eyebrow">你好，我是看山</span>
-              <h2>学习这件事，<br />我们一起慢慢来。</h2>
-              <p>告诉我你想学什么。遇到难的地方，就换一种讲法。</p>
-            </>
-          )}
-        </div>
-        {goal && (
-          <div className="companion-actions">
-            <button type="button" onClick={askForHelp} disabled={creating || state === 'thinking'}>
-              我有点卡住了
-              <span aria-hidden="true">↗</span>
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              onClick={takeBreak}
-              disabled={creating || state === 'thinking'}
-            >
-              {state === 'sleepy' ? '我休息好了' : '先歇一会儿'}
-            </button>
-          </div>
-        )}
-        <p className="companion-footnote">按自己的节奏，就很好。</p>
-      </aside>
+      {partnerOpen && <PartnerDialog state={state} hasGoal={!!goal && !!step} busy={creating || state === 'thinking'}
+        onClose={() => setPartnerOpen(false)} onHelp={askForHelp} onRest={takeBreak} />}
     </div>
   )
 }

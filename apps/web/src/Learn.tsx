@@ -1,23 +1,28 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { api, errorMessage, sourceURL, type CompanionState, type Goal, type Message, type Source, type Step } from './api'
 import { readReply } from './stream'
+import { Icon } from './Icon'
+import { ChatComposer } from './ChatComposer'
+import { MascotMark, ReplySignature } from './MascotMark'
 import { CopyButton, Markdown } from './Markdown'
 import './learn.css'
 
-type Props = { focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string } }
+type Props = { onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string } }
 const states = new Set<CompanionState>(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
-const quickPrompts = [
-  { label: '举个例子', text: '请用一个贴近日常生活的例子，帮我理解刚才的内容。' },
-  { label: '考考我', text: '请围绕刚才的内容问我一个问题，先不要公布答案，等我回答。' },
-  { label: '换个讲法', text: '这部分我还没弄懂，请换一种更简单的讲法，一步一步解释。' },
-  { label: '先休息一下', text: '我有点累，想先休息一下。请帮我简单回顾今天学到的内容。' },
-]
+// Models sometimes include the ordinal in a generated title. The stage track supplies it here.
+function stageTitle(title: string) {
+  return title.replace(/^(?:第\s*[零〇一二三四五六七八九十百两\d]+\s*(?:阶段|节|课)|阶段\s*[零〇一二三四五六七八九十百两\d]+)\s*[：:、.．–—\-]\s*/u, '').trim() || title
+}
+
+function readDraft(key: string) {
+  try { return sessionStorage.getItem(key) || '' } catch { return '' }
+}
 
 function Sources({ sources }: { sources: Source[] }) {
   if (!sources.length) return null
   return (
     <details className="learning-space-sources">
-      <summary>参考了 {sources.length} 篇知乎内容</summary>
+      <summary><Icon name="book" size={15} />{sources.length} 篇知乎参考<Icon name="chevronDown" size={14} /></summary>
       <ul>
         {sources.map(source => {
           const href = sourceURL(source.url)
@@ -36,28 +41,38 @@ function Sources({ sources }: { sources: Source[] }) {
   )
 }
 
-export function Learn({ focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest }: Props) {
+export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest }: Props) {
   const [messages, setMessages] = useState<Message[]>([])
-  const [draft, setDraft] = useState('')
+  const draftKey = `kanshan.draft.${goal.conversation_id}.${step.id}`
+  const [draft, setDraft] = useState(() => readDraft(draftKey))
+  const [allSteps, setAllSteps] = useState(false)
+  const [stageOpen, setStageOpen] = useState(false)
+  const [titleClipped, setTitleClipped] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [streaming, setStreaming] = useState(false)
+  const [activeRequest, setActiveRequest] = useState<string | null>(null)
+  const streaming = activeRequest !== null
   const [recovering, setRecovering] = useState(false)
   const [error, setError] = useState('')
   const [retried, setRetried] = useState(0)
-  const [noSources, setNoSources] = useState(false)
+  const [emptySourcesFor, setEmptySourcesFor] = useState<string | null>(null)
   const [showLatest, setShowLatest] = useState(false)
   const active = useRef(true)
   const stream = useRef<AbortController | null>(null)
   const historyRecovery = useRef<AbortController | null>(null)
   const conversation = useRef<HTMLDivElement>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
+  const headingText = useRef<HTMLSpanElement>(null)
   const followReply = useRef(true)
+  const entrance = useRef<{ request: string; scope: string; question: boolean } | null>(null)
   const appliedPrompt = useRef<number | null>(null)
+  const lastSuggestion = useRef('')
+  const focusHandled = useRef(window.kanshanDesktop ? -1 : 0)
   const path = `/conversations/${encodeURIComponent(goal.conversation_id)}/messages`
 
   useEffect(() => {
     active.current = true
     const controller = new AbortController()
+    entrance.current = null
     followReply.current = true
     setShowLatest(false)
     setLoading(true); setError('')
@@ -71,22 +86,72 @@ export function Learn({ focusVersion, goal, step, onState, onUnauthorized, compl
     return () => { active.current = false; controller.abort(); stream.current?.abort(); historyRecovery.current?.abort() }
   }, [path, retried, onUnauthorized])
 
-  useEffect(() => { if (!loading) composerInput.current?.focus({ preventScroll: true }) }, [focusVersion, loading])
+  useEffect(() => {
+    lastSuggestion.current = ''
+    entrance.current = null
+    setDraft(readDraft(draftKey))
+    setAllSteps(false)
+    setStageOpen(false)
+    followReply.current = true
+    setShowLatest(false)
+  }, [draftKey])
+
+  useEffect(() => {
+    if (loading || focusVersion === focusHandled.current) return
+    focusHandled.current = focusVersion
+    composerInput.current?.focus({ preventScroll: true })
+  }, [focusVersion, loading])
+
+  function updateDraft(text: string) {
+    setDraft(text)
+    try {
+      if (text) sessionStorage.setItem(draftKey, text)
+      else sessionStorage.removeItem(draftKey)
+    } catch { /* Typing still works when storage is unavailable. */ }
+  }
 
   useEffect(() => {
     if (loading || !promptRequest || appliedPrompt.current === promptRequest.id) return
     appliedPrompt.current = promptRequest.id
-    setDraft(promptRequest.text.slice(0, 8000))
-    composerInput.current?.focus({ preventScroll: true })
+    prefill(promptRequest.text)
   }, [loading, promptRequest])
 
   useEffect(() => {
     const container = conversation.current
     if (container && followReply.current) container.scrollTop = container.scrollHeight
-  }, [messages, loading])
+  }, [messages, loading, allSteps, step.id])
+
+  // Only the locally submitted turn gets an entrance. Its DOM identity survives SSE metadata and retries.
+  useLayoutEffect(() => {
+    const cue = entrance.current
+    const log = conversation.current
+    if (!cue || !log) return
+    if (cue.scope !== draftKey || !followReply.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      entrance.current = null
+      return
+    }
+    const turn = (role: Message['role']) => `[data-message-key="${CSS.escape(`${cue.request}:${role}`)}"]`
+    if (cue.question) {
+      const bubble = log.querySelector(`${turn('user')} .learning-space-user-content`)
+      bubble?.animate([{ opacity: .5, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
+        id: 'chat-question-in', duration: 170, easing: 'cubic-bezier(.18,.72,.28,1)',
+      })
+      cue.question = false
+    }
+    const reply = log.querySelector(`${turn('assistant')} .learning-space-markdown`)
+    if (reply?.hasChildNodes()) {
+      reply.animate([{ opacity: .45 }, { opacity: 1 }], { id: 'chat-reply-in', duration: 180, easing: 'ease-out' })
+      entrance.current = null
+    }
+  }, [messages, draftKey])
 
   function prefill(text: string) {
-    setDraft(text)
+    let nextDraft = text
+    if (draft.trim() && draft !== lastSuggestion.current) {
+      nextDraft = draft.endsWith(text) ? draft : `${draft.trimEnd()}\n${text}`
+    }
+    updateDraft(nextDraft.slice(0, 8000))
+    lastSuggestion.current = text
     composerInput.current?.focus({ preventScroll: true })
   }
 
@@ -104,10 +169,11 @@ export function Learn({ focusVersion, goal, step, onState, onUnauthorized, compl
     const input = { content: retry?.content ?? text, step_id: retry ? retry.step_id : step.id }
     const controller = new AbortController()
     stream.current = controller
+    entrance.current = { request: requestID, scope: draftKey, question: !retry }
     followReply.current = true
     setShowLatest(false)
-    setStreaming(true); setError(''); setNoSources(false); onState('thinking')
-    if (!retry) setDraft('')
+    setActiveRequest(requestID); setError(''); onState('thinking')
+    if (!retry && text === draft.trim()) updateDraft('')
     const now = new Date().toISOString()
     const user: Message = { ...input, id: `${requestID}-user`, request_id: requestID, role: 'user', status: 'completed', sources: [], created_at: now }
     const assistant: Message = { ...user, id: `${requestID}-assistant`, role: 'assistant', content: '', status: 'streaming' }
@@ -131,7 +197,8 @@ export function Learn({ focusVersion, goal, step, onState, onUnauthorized, compl
         }
         if (event === 'sources') {
           const sources = (value as { sources: Source[] }).sources
-          updateAssistant(item => ({ ...item, sources })); setNoSources(sources.length === 0)
+          updateAssistant(item => ({ ...item, sources }))
+          setEmptySourcesFor(sources.length ? null : requestID)
         }
         if (event === 'done') {
           const final = (value as { message: Message }).message
@@ -142,6 +209,7 @@ export function Learn({ focusVersion, goal, step, onState, onUnauthorized, compl
       })
     } catch (cause) {
       if (!active.current) return
+      entrance.current = null
       onState('encouraging')
       updateAssistant(item => ({ ...item, status: 'failed' }))
       if (!controller.signal.aborted) {
@@ -167,81 +235,137 @@ export function Learn({ focusVersion, goal, step, onState, onUnauthorized, compl
     } finally {
       if (stream.current === controller) {
         stream.current = null
-        if (active.current) { setStreaming(false); setRecovering(false) }
+        if (active.current) { setActiveRequest(null); setRecovering(false) }
       }
     }
   }
 
-  const unfinished = [...messages].reverse().find(item => item.role === 'assistant' && item.status !== 'completed')
+  const stage = stageTitle(step.title)
+  const stageNumber = goal.steps.findIndex(item => item.id === step.id) + 1
+  const hasOtherSteps = messages.some(item => item.step_id !== step.id)
+  const displayedMessages = allSteps ? messages : messages.filter(item => item.step_id === step.id)
+  const unfinished = [...displayedMessages].reverse().find(item => item.role === 'assistant' && item.status !== 'completed')
   const retryMessage = unfinished && messages.find(item => item.role === 'user' && item.request_id === unfinished.request_id)
+
+  function startLesson() {
+    void send(`请带我学习「${step.title}」，先讲解关键概念，再问我一个理解检查问题。`)
+  }
+
+  function filterConversation(showAll: boolean) {
+    entrance.current = null
+    followReply.current = true
+    setShowLatest(false)
+    setAllSteps(showAll)
+  }
+
   return (
-    <section className="learning-space">
-      <div className="learning-space-task">
-        <details className="learning-space-task-detail">
-          <summary>
-            <span className="learning-space-task-label">当前阶段</span>
-            <h2>{step.title}</h2>
-            <span className="learning-space-task-toggle">任务详情</span>
-          </summary>
-          <div className="learning-space-task-description">
-            <p>{step.description}</p>
-            <button
-              className="learning-space-stage-start"
-              disabled={streaming || loading}
-              onClick={() => void send(`请带我学习「${step.title}」，先讲解关键概念，再问我一个理解检查问题。`)}
-            >
-              请看山讲解这一阶段
+    <section className="learning-space" aria-label="阶段学习对话">
+      <header className="learning-space-task">
+        <div className="learning-space-task-row">
+          {headerLeading}
+          <div className="learning-space-position" aria-label={`第 ${stageNumber} 节，共 ${goal.steps.length} 节`}>
+            <span>阶段 {stageNumber} / {goal.steps.length}</span>
+            <span className="learning-space-track" aria-hidden="true">
+              {goal.steps.map(item => <i key={item.id} data-current={item.id === step.id} data-done={item.completed} />)}
+            </span>
+          </div>
+          <h1 className="learning-space-stage-heading">
+            <button type="button" aria-expanded={stageOpen} aria-controls="learning-stage-details"
+              title={`阶段详情 · ${stage}`} onClick={() => {
+                const label = headingText.current
+                setTitleClipped(!!label && label.scrollWidth > label.clientWidth)
+                setStageOpen(!stageOpen)
+              }}>
+              <span ref={headingText}>{stage}</span><Icon name="chevronDown" size={15} />
+            </button>
+          </h1>
+          <div className="learning-space-header-tools">
+            {headerActions}
+            <button type="button" className="learning-space-complete" onClick={onComplete}
+              disabled={step.completed || completing || streaming}
+              title={step.completed ? '已完成' : completing ? '保存中…' : '完成阶段'}>
+              <Icon name="check" size={15} /><span>{step.completed ? '已完成' : completing ? '保存中…' : '完成阶段'}</span>
             </button>
           </div>
-        </details>
-        <button className="learning-space-complete" onClick={onComplete} disabled={step.completed || completing || streaming}>
-          {step.completed ? '已完成' : completing ? '保存中…' : '完成阶段'}
-        </button>
-      </div>
-      <div className="learning-space-reading">
-      <div
-        ref={conversation}
-        className="learning-space-conversation"
-        role="log"
-        aria-label="与看山的学习对话"
-        aria-live="polite"
-        aria-relevant="additions text"
-        onScroll={() => {
-          const container = conversation.current
-          if (!container) return
-          const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80
-          followReply.current = nearBottom
-          setShowLatest(!nearBottom)
-        }}
-      >
-        {loading ? (
-          <p className="learning-space-empty" role="status">正在读取学习对话…</p>
-        ) : messages.length === 0 ? (
-          <div className="learning-space-start">
-            <h3>一起弄懂「{step.title}」</h3>
-            <p>先听看山讲一讲，也可以直接写下你的疑问。</p>
-            <button className="primary" disabled={loading || streaming} onClick={() => void send(`请带我学习「${step.title}」，先讲解关键概念，再问我一个理解检查问题。`)}>开始这一阶段</button>
+        </div>
+        <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
+          {titleClipped && <strong>{stage}</strong>}
+          <p>{step.description}</p>
+          <div className="learning-space-detail-actions">
+            {displayedMessages.length > 0 && <button type="button" disabled={streaming || loading} onClick={startLesson}>请看山讲解这一阶段</button>}
+            {hasOtherSteps && (
+              <div className="learning-space-filter" role="group" aria-label="对话范围">
+                <button type="button" aria-pressed={!allSteps} onClick={() => filterConversation(false)}>本阶段</button>
+                <button type="button" aria-pressed={allSteps} onClick={() => filterConversation(true)}>全部阶段</button>
+              </div>
+            )}
           </div>
-        ) : messages.map(message => (
-          <article key={message.id} className={`learning-space-message learning-space-message-${message.role}`} aria-busy={message.status === 'streaming'}>
-            <div className="learning-space-message-heading">
-              <span className="learning-space-message-author">{message.role === 'user' ? '我' : '看山同学'}</span>
-              {message.role === 'assistant' && message.content && message.status !== 'streaming' && (
-                <CopyButton label="复制回复" getText={() => message.content} />
-              )}
+        </div>
+      </header>
+      <div className="learning-space-reading">
+        <div
+          ref={conversation}
+          className="learning-space-conversation"
+          role="log"
+          aria-label="与看山的学习对话"
+          aria-live="polite"
+          aria-relevant="additions"
+          tabIndex={0}
+          onScroll={() => {
+            const container = conversation.current
+            if (!container) return
+            const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80
+            followReply.current = nearBottom
+            setShowLatest(!nearBottom)
+          }}
+        >
+          {loading ? (
+            <p className="learning-space-empty" role="status">正在读取学习对话…</p>
+          ) : displayedMessages.length === 0 ? (
+            <div className="learning-space-start">
+              <button type="button" className="welcome-signature" title="查看刘看山" aria-haspopup="dialog" onClick={onOpenPartner}>
+                <MascotMark /><span>刘看山</span>
+              </button>
+              <p>{step.description}</p>
+              <button type="button" className="primary" disabled={streaming} onClick={startLesson}>开始这一阶段<Icon name="arrowRight" size={15} /></button>
+              {hasOtherSteps && !allSteps && <button type="button" className="text-button" onClick={() => filterConversation(true)}>查看全部阶段的对话</button>}
             </div>
-            {message.content ? message.role === 'assistant'
-              ? <Markdown content={message.content} />
-              : <div className="learning-space-user-content">{message.content}</div>
-              : <p className="learning-space-pending">{message.status === 'streaming' ? '看山正在想一想…' : '这一轮尚未得到回复。'}</p>}
-            {message.role === 'assistant' && <Sources sources={message.sources} />}
-            {message.status === 'failed' && <p className="learning-space-message-status">这一轮已中断，可以在下方重试。</p>}
-          </article>
-        ))}
+          ) : (
+            <div className="learning-space-transcript">
+              {displayedMessages.map((message, index) => {
+                const assistant = message.role === 'assistant'
+                const receiving = assistant && message.request_id === activeRequest && message.status === 'streaming' && !recovering
+                const messageKey = `${message.request_id}:${message.role}`
+                const stageChanged = allSteps && (index === 0 || displayedMessages[index - 1].step_id !== message.step_id)
+                const messageStage = stageChanged && goal.steps.find(item => item.id === message.step_id)
+                return (
+                  <div key={messageKey} data-message-key={messageKey}>
+                    {stageChanged && <p className="learning-space-message-stage">{messageStage ? messageStage.title : '早期对话'}</p>}
+                    <article className={`learning-space-message learning-space-message-${message.role}`} aria-label={assistant ? '刘看山的回复' : '我的提问'} aria-busy={receiving}>
+                      {message.content.trimStart() ? assistant
+                        ? <Markdown content={message.content} complete={message.status === 'completed'} />
+                        : <div className="learning-space-user-content">{message.content}</div>
+                        : <p className={receiving ? 'learning-space-pending learning-space-thinking' : 'learning-space-pending'}>
+                          {receiving ? '正在思考…' : '这一轮尚未得到回复。'}
+                        </p>}
+                      {assistant && (
+                        <div className="learning-space-message-tools">
+                          <ReplySignature onOpen={onOpenPartner} />
+                          <Sources sources={message.sources} />
+                          {message.request_id === emptySourcesFor && !message.sources.length && <span>这次检索暂无可用知乎来源</span>}
+                          {message.content && message.status !== 'streaming' && <CopyButton label="复制回复" getText={() => message.content} />}
+                        </div>
+                      )}
+                      {message.status === 'failed' && <p className="learning-space-message-status">这一轮已中断，可以在下方重试。</p>}
+                    </article>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+        {showLatest && <button className="learning-space-latest" onClick={scrollToLatest}>回到最新回复 <Icon name="chevronDown" size={14} /></button>}
       </div>
-      {showLatest && <button className="learning-space-latest" onClick={scrollToLatest}>回到最新回复 ↓</button>}
-      </div>
-      {noSources && <p className="learning-space-source-feedback">这次检索暂无可用知乎来源。</p>}
       {recovering && <p className="learning-space-recovery" role="status">正在确认上轮状态，稍后可重试或继续提问。</p>}
       {error && (
         <div className="learning-space-error" role="alert">
@@ -255,39 +379,8 @@ export function Learn({ focusVersion, goal, step, onState, onUnauthorized, compl
           <button onClick={() => void send(retryMessage.content, retryMessage)}>重试这一轮</button>
         </div>
       )}
-      <form className="learning-space-composer" onSubmit={event => { event.preventDefault(); void send(draft) }}>
-        <div className="learning-space-quick-actions" aria-label="学习提问建议">
-          {quickPrompts.map(prompt => <button type="button" key={prompt.label} disabled={loading} onClick={() => prefill(prompt.text)}>{prompt.label}</button>)}
-        </div>
-        <label className="visually-hidden" htmlFor="message">向看山提问</label>
-        <textarea
-          ref={composerInput}
-          autoFocus
-          id="message"
-          value={draft}
-          onChange={event => setDraft(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-              event.preventDefault()
-              if (!streaming) void send(draft)
-            }
-          }}
-          placeholder="哪里还没弄懂？告诉看山。"
-          maxLength={8000}
-          rows={2}
-          disabled={loading}
-        />
-        <div className="learning-space-composer-actions">
-          <span>Enter 发送 · Shift + Enter 换行</span>
-          {recovering ? (
-            <button type="button" disabled>确认中…</button>
-          ) : streaming ? (
-            <button type="button" onClick={() => stream.current?.abort()}>暂停回复</button>
-          ) : (
-            <button className="primary" disabled={!draft.trim() || loading}>发送</button>
-          )}
-        </div>
-      </form>
+      <ChatComposer key={draftKey} inputRef={composerInput} draft={draft} loading={loading} streaming={streaming} recovering={recovering}
+        onChange={updateDraft} onPrefill={prefill} onSend={() => void send(draft)} onPause={() => stream.current?.abort()} />
     </section>
   )
 }

@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage, type Memory } from './api'
+import { Icon } from './Icon'
 import './reflection.css'
 
-const memoryGroups: { kind: Memory['kind']; title: string; description: string; empty: string }[] = [
-  { kind: 'preference', title: '讲解偏好', description: '你希望看山怎样讲解。', empty: '学习时告诉看山你喜欢的讲解方式，例如先举例，再讲原理。保存的偏好会出现在这里。' },
-  { kind: 'learning', title: '学习记忆', description: '后续需要继续练习或复习的要点。', empty: '开始学习后，看山会将有用的学习要点保存在这里，方便下次接着学。' },
-]
+const kinds = { preference: '讲解偏好', learning: '学习要点' } as const
+const filters = ['all', 'preference', 'learning'] as const
+type Filter = typeof filters[number]
+type Props = {
+  onUnauthorized: (cause: unknown) => Promise<void>
+  hasGoals?: boolean
+  onOpenLearning?: () => void
+}
 
 function memoryDate(value: string) {
   const date = new Date(value)
@@ -13,19 +18,36 @@ function memoryDate(value: string) {
   return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
-export function Memories({ onUnauthorized }: { onUnauthorized: (cause: unknown) => Promise<void> }) {
+export function Memories({ onUnauthorized, hasGoals, onOpenLearning }: Props) {
   const [memories, setMemories] = useState<Memory[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [deleteError, setDeleteError] = useState('')
   const [notice, setNotice] = useState('')
-  const [deleting, setDeleting] = useState<string | null>(null)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [confirmID, setConfirmID] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const actionFeedback = useRef<HTMLParagraphElement>(null)
+  const feedback = useRef<HTMLParagraphElement>(null)
+  const cancelButton = useRef<HTMLButtonElement>(null)
+  const deleteTrigger = useRef<HTMLButtonElement | null>(null)
+  const mounted = useRef(true)
+  const preferenceCount = memories.filter(memory => memory.kind === 'preference').length
+  const counts = { all: memories.length, preference: preferenceCount, learning: memories.length - preferenceCount }
+  const entries = filter === 'all' ? memories : memories.filter(memory => memory.kind === filter)
 
   useEffect(() => {
-    if (notice || deleteError) actionFeedback.current?.focus({ preventScroll: true })
-  }, [notice, deleteError])
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (notice) feedback.current?.focus({ preventScroll: true })
+  }, [notice])
+
+  useEffect(() => {
+    if (confirmID) cancelButton.current?.focus()
+  }, [confirmID])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -49,89 +71,112 @@ export function Memories({ onUnauthorized }: { onUnauthorized: (cause: unknown) 
     return () => controller.abort()
   }, [attempt, onUnauthorized])
 
-  async function remove(memory: Memory) {
-    if (deleting !== null) return
-    setDeleting(memory.id)
+  function selectFilter(value: Filter) {
+    setFilter(value)
+    setConfirmID(null)
     setDeleteError('')
     setNotice('')
+  }
+
+  function cancelRemoval() {
+    setConfirmID(null)
+    setDeleteError('')
+    deleteTrigger.current?.focus()
+  }
+
+  async function remove(memory: Memory) {
+    if (deleting || confirmID !== memory.id) return
+    setDeleting(true)
+    setDeleteError('')
     try {
       await api(`/memories/${encodeURIComponent(memory.id)}`, { method: 'DELETE' })
+      if (!mounted.current) return
       setMemories(previous => previous.filter(item => item.id !== memory.id))
-      setNotice(`已删除这条${memory.kind === 'preference' ? '讲解偏好' : '学习记忆'}。后续讲解将从当前进度接续。`)
+      setConfirmID(null)
+      setNotice(`已删除这条${kinds[memory.kind]}。`)
     } catch (cause) {
+      if (!mounted.current) return
       try {
         await onUnauthorized(cause)
       } catch (failure) {
-        setDeleteError(errorMessage(failure))
+        if (mounted.current) setDeleteError(errorMessage(failure))
       }
     } finally {
-      setDeleting(null)
+      if (mounted.current) setDeleting(false)
     }
   }
 
   return (
     <section className="memories" aria-labelledby="memories-title">
-      <header className="memories-heading">
+      <header className="memories-intro">
+        <span className="memories-intro-mark"><Icon name="memory" size={28} /></span>
         <div>
-          <h2 id="memories-title">用于下次讲解的记忆</h2>
-          <p>看山会参考这些偏好和学习要点。你可以随时查看、删除。</p>
+          <h2 id="memories-title">看山的记忆本</h2>
+          <p>下次一起学习时，看山会参考你留下的讲解偏好和学习要点。</p>
         </div>
-        {!loading && !loadError && <span className="memories-total">已保存 {memories.length} 条</span>}
       </header>
 
-      {loadError && (
-        <div className="memories-feedback memories-feedback-error" role="alert">
-          <p>{loadError}</p>
-          <button type="button" onClick={() => setAttempt(value => value + 1)}>重新读取</button>
+      {loadError && <div className="memory-feedback is-error" role="alert"><p>{loadError}</p><button type="button" onClick={() => setAttempt(value => value + 1)}>重新读取</button></div>}
+      {notice && <p className="memory-feedback" role="status" ref={feedback} tabIndex={-1}><Icon name="check" size={16} />{notice}</p>}
+      {loading ? <p className="memories-loading" role="status">正在读取学习记忆…</p> : !loadError && (
+        <div className="memory-paper">
+          {memories.length > 0 && (
+            <div className="memory-filters" aria-label="按记忆类型筛选" role="group">
+              {filters.map(value => (
+                <button key={value} type="button" aria-pressed={value === filter} disabled={deleting} onClick={() => selectFilter(value)}>
+                  {value === 'all' ? '全部记忆' : kinds[value]}<span>{counts[value]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {entries.length ? (
+            <ul className="memory-list">
+              {entries.map(memory => {
+                const confirming = confirmID === memory.id
+                const updated = memoryDate(memory.updated_at)
+                return (
+                  <li key={memory.id} aria-busy={confirming && deleting}>
+                    <span className={'memory-kind-icon kind-' + memory.kind}><Icon name={memory.kind === 'preference' ? 'sliders' : 'book'} size={19} /></span>
+                    <div className="memory-detail">
+                      <div className="memory-entry-meta"><strong>{kinds[memory.kind]}</strong>{updated && <time dateTime={memory.updated_at}>更新于 {updated}</time>}</div>
+                      <p className="memory-content" id={`memory-text-${memory.id}`}>{memory.content}</p>
+                    </div>
+                    <button
+                      className="memory-delete" type="button" disabled={deleting}
+                      aria-expanded={confirming} aria-label={`删除${kinds[memory.kind]}：${memory.content}`}
+                      onClick={event => {
+                        if (confirming) { cancelRemoval(); return }
+                        deleteTrigger.current = event.currentTarget
+                        setNotice('')
+                        setDeleteError('')
+                        setConfirmID(memory.id)
+                      }}
+                    ><Icon name="trash" size={16} /><span>删除</span></button>
+                    {confirming && (
+                      <div className="memory-confirm" role="group" aria-label="确认删除记忆" aria-describedby={`memory-text-${memory.id}`}
+                        onKeyDown={event => { if (event.key === 'Escape' && !deleting) cancelRemoval() }}>
+                        <p>删除后，看山将从当前进度接着讲。之前的对话仍可查看。</p>
+                        {deleteError && <p role="alert" className="memory-delete-error">删除失败。{deleteError}</p>}
+                        <div className="memory-confirm-actions">
+                          <button type="button" ref={cancelButton} disabled={deleting} onClick={cancelRemoval}>取消</button>
+                          <button className="confirm-delete" type="button" disabled={deleting} onClick={() => void remove(memory)}>{deleting ? '正在删除…' : '确认删除'}</button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <div className="reflection-empty">
+              <span className="reflection-empty-mark"><Icon name="book" size={31} /></span>
+              <h3>{memories.length && filter !== 'all' ? `还没有${kinds[filter]}` : '还没有学习记忆'}</h3>
+              <p>学习时可以告诉看山「我喜欢先举例，再讲原理」。</p>
+              {memories.length ? <button type="button" onClick={() => selectFilter('all')}>查看全部记忆</button> : onOpenLearning && <button className="primary" type="button" onClick={onOpenLearning}>{hasGoals ? '去学习空间' : '创建学习目标'}<Icon name="arrowRight" size={16} /></button>}
+            </div>
+          )}
         </div>
       )}
-      {deleteError && (
-        <p className="memories-feedback memories-feedback-error" role="alert" ref={actionFeedback} tabIndex={-1}>未能删除这条记忆。{deleteError}</p>
-      )}
-      {notice && <p className="memories-feedback" role="status" ref={actionFeedback} tabIndex={-1}>{notice}</p>}
-
-      {loading ? (
-        <p className="memories-loading" role="status">正在读取学习记忆…</p>
-      ) : !loadError && (
-        <div className="memories-groups">
-          {memoryGroups.map(group => {
-            const entries = memories.filter(memory => memory.kind === group.kind)
-            return (
-              <section className="memories-group" key={group.kind} aria-labelledby={`memories-${group.kind}`}>
-                <header className="memories-group-heading">
-                  <h3 id={`memories-${group.kind}`}>{group.title}<span>{entries.length}</span></h3>
-                  <p>{group.description}</p>
-                </header>
-                {entries.length ? (
-                  <ul className="memories-list">
-                    {entries.map(memory => {
-                      const updated = memoryDate(memory.updated_at)
-                      return (
-                        <li key={memory.id} aria-busy={deleting === memory.id}>
-                          <div className="memories-content">
-                            <p>{memory.content}</p>
-                            {updated && <time dateTime={memory.updated_at}>更新于 {updated}</time>}
-                          </div>
-                          <button
-                            className="memories-delete"
-                            type="button"
-                            disabled={deleting !== null}
-                            onClick={() => void remove(memory)}
-                            aria-label={`删除${group.title}：${memory.content}`}
-                          >
-                            {deleting === memory.id ? '正在删除…' : '删除'}
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                ) : <p className="memories-empty">{group.empty}</p>}
-              </section>
-            )
-          })}
-        </div>
-      )}
-      <p className="memories-footnote">删除后，看山会从当前进度重新接续教学。之前的对话仍可查看。</p>
     </section>
   )
 }
