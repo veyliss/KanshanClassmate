@@ -1,0 +1,100 @@
+# 知乎工具模块
+
+服务端模块位于 `server/api/internal/zhihu/`，命令入口位于 `server/api/cmd/zhihu-tools/`。模块读取同一份配置，为每次请求添加 Bearer Access Secret 与秒级时间戳。地址和模型配置来自 [环境变量示例](../.env.example)。
+
+## 配置
+
+在项目根目录 `.env` 中设置以下配置。已有的 Access Secret 与数据库配置继续使用。
+
+```dotenv
+ZHIHU_ACCESS_SECRET=填写知乎个人中心的AccessSecret
+ZHIHU_BASE_URL=https://developer.zhihu.com
+ZHIHU_ZHIDA_MODEL=zhida-fast-1p5
+ZHIHU_TIMEOUT=90s
+ZHIHU_UPLOAD_TIMEOUT=200s
+```
+
+`ZHIHU_BASE_URL` 使用开放平台根地址，也支持反向代理的路径前缀。旧配置的 `/api/v1/content` 后缀会在公共客户端中兼容处理。命令的 `-env-file` 仅加载 `ZHIHU_*` 配置，已导出的环境变量优先。配置摘要返回是否已配置凭证。实际可用能力由账号授权和额度决定，首次使用知识库需要按官方说明完成初始化。[鉴权说明](https://developer.zhihu.com/docs?key=authorization)、[知识库检索说明](https://developer.zhihu.com/docs?key=knowledge_search)
+
+## 工具目录
+
+| 命令名 | Go 方法 | 用途 |
+| --- | --- | --- |
+| `zhida` | `Chat` / `ChatStream` | 同步或流式直答 |
+| `search_zhihu` | `SearchZhihu` | 知乎原始内容 |
+| `search_global` | `SearchGlobal` | 全网检索和过滤 |
+| `hot_topics` | `HotTopics` | 知乎热榜 |
+| `recommend_questions` | `RecommendQuestions` | 画像或主题问题推荐 |
+| `question_answers` | `QuestionAnswers` | 问题下的回答摘要与分页 |
+| `quota` | `Quota` | 当日能力额度 |
+| `knowledge_bases` | `KnowledgeBases` | 可用知识库 |
+| `knowledge_items` | `KnowledgeItems` | 知识库内容与游标 |
+| `search_knowledge` | `SearchKnowledge` | RAG 文档片段 |
+| `upload_knowledge_file` | `UploadKnowledgeFile` | 上传指定文件到知识库 |
+| `upload_pdf` | `UploadPDF` | 上传用于解析的 PDF |
+| `create_pdf_task` | `CreatePDFTask` | 创建解析任务 |
+| `pdf_task` | `PDFTask` | 查询解析进度和结果链接 |
+| `create_ppt_task` | `CreatePPTTask` | 从知乎回答或文章生成 PPT |
+| `ppt_task` | `PPTTask` | 查询生成进度和结果链接 |
+
+### 离线查看配置和参数
+
+在项目根目录运行。工具列表包含每项工具的参数示例，列表操作在本地完成。
+
+```sh
+npm run zhihu:tools -- -env-file ../../.env list
+```
+
+使用 Docker 时，工具命令已打包在 API 镜像中，从 Compose 环境读取配置：
+
+```sh
+docker compose exec api zhihu-tools list
+```
+
+### 直答
+
+默认档位为 `zhida-fast-1p5`。调用时可通过 `model` 选择 `zhida-thinking-1p5` 或 `zhida-agent`。官方保证请求的 `model`、`messages`、`stream` 字段，快速与深度思考档位支持上下文。SDK 原样保留 `content` 和 `reasoning_content`，流式命令逐行输出 JSON chunk。[直答文档](https://developer.zhihu.com/docs?key=zhida)
+
+```sh
+npm run zhihu:tools -- -env-file ../../.env call zhida --input '{"model":"zhida-thinking-1p5","messages":[{"role":"user","content":"解释 Go Channel 的阻塞行为"}]}' --stream
+```
+
+### 检索与知识库
+
+```sh
+npm run zhihu:tools -- -env-file ../../.env call search_zhihu --input '{"query":"Go Channel","count":5}'
+npm run zhihu:tools -- -env-file ../../.env call search_knowledge --input '{"query":"学习资料","recall_scopes":["personal"],"limit":5}'
+npm run zhihu:tools -- -env-file ../../.env call quota --input '{"api_ids":["zhida_openai","knowledge","tools"]}'
+```
+
+知识库 ID 使用字符串传递。分页由调用方按 `HasMore/NextCursor` 或 `Paging.IsEnd/NextOffset` 显式推进，RAG 片段保留文档内的原始顺序。
+
+### 文件和异步任务
+
+`--file` 指定单个本地文件。上传结果中的文件 ID 用于后续显式创建任务。任务创建可传稳定的 `idempotency_key`，重试同次操作时沿用同一个键。工具模块提供单次查询，任务状态、进度、失败信息和有时效的下载地址由响应返回。[PDF 文档](https://developer.zhihu.com/docs?key=pdf_parse)、[PPT 文档](https://developer.zhihu.com/docs?key=ppt_generation)
+
+```sh
+npm run zhihu:tools -- -env-file ../../.env call upload_pdf --file /绝对路径/资料.pdf
+npm run zhihu:tools -- -env-file ../../.env call create_pdf_task --input '{"file_id":"上一步返回的file_id","idempotency_key":"pdf-request-1"}'
+npm run zhihu:tools -- -env-file ../../.env call pdf_task --input '{"task_id":"返回的task_id"}'
+npm run zhihu:tools -- -env-file ../../.env call create_ppt_task --input '{"resource_url":"https://zhuanlan.zhihu.com/p/123","num_pages":12,"idempotency_key":"ppt-request-1"}'
+```
+
+上传与任务创建的失败结果交给调用方判断，尤其知识库同步上传可能在连接超时后继续处理。可先查询知识库内容核对结果。SDK 保留业务错误码，区分认证、限流、额度、幂等冲突、任务处理中与解析失败。
+
+## 在服务端复用
+
+```go
+client, err := zhihu.FromEnv()
+if err != nil {
+    return err
+}
+answer, err := client.Chat(ctx, zhihu.ChatRequest{
+    Model: zhihu.ModelFast,
+    Messages: []zhihu.Message{{Role: "user", Content: "解释 Channel"}},
+})
+```
+
+现有教学流程的知乎搜索已复用此模块，检索保留 15 秒超时。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和普通教学继续使用原有 `LLM_*` 配置，知乎直答由工具调用入口按需调用。直答字段保证和原有规划所需的 JSON 对象输出各有自己的请求校验。
+
+本轮测试使用本地 HTTP 上游，真实账号授权、额度和生成效果保留到后续联调验收。
