@@ -9,6 +9,7 @@
     "dev:api": "cd server/api && go run ./cmd/api",
     "build:web": "npm run build --workspace @kanshan/web",
     "check:web": "npm run typecheck --workspace @kanshan/web",
-    "test:api": "cd server/api && go test ./..."
+    "test:api": "cd server/api && go test ./...",
+    "zhihu:tools": "cd server/api && go run ./cmd/zhihu-tools"
   }
 }
