@@ -1,0 +1,351 @@
+openapi: 3.1.0
+info:
+  title: 看山同学 API
+  version: 0.1.0
+  description: |
+    /health 已实现，其余操作为 MVP 开发契约。Web 和 Electron 渲染页均通过同源 /api 访问。
+    服务端从 Cookie 识别用户，并检验资源归属。访问他人的资源与访问不存在的资源使用相同响应。
+servers:
+  - url: /api/v1
+security:
+  - sessionCookie: []
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: 服务与数据库就绪检查
+      security: []
+      responses:
+        '200':
+          description: 服务就绪
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: ok, type: string}
+        '503':
+          description: 数据库暂时不可用
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: unavailable, type: string}
+  /session:
+    post:
+      operationId: ensureSession
+      summary: 首次访问建立匿名会话，有效 Cookie 返回原用户
+      security: []
+      description: 每个客户端先完成一次引导，再发起其余业务请求。丢失或过期的 Cookie 会创建一个新的匿名身份。公网部署通过 HTTPS 设置 Secure。
+      responses:
+        '200':
+          description: 匿名身份就绪
+          headers:
+            Set-Cookie:
+              description: 新建或续期时发送持久 Cookie，Max-Age 由服务端管理。
+              schema: {type: string}
+              example: kanshan_session=opaque-token; Path=/api/v1; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id]
+                properties:
+                  user_id: {$ref: '#/components/schemas/Id'}
+  /home:
+    get:
+      operationId: getHome
+      summary: 恢复目标、学习会话、当前阶段和成长记录
+      responses:
+        '200':
+          description: 当前目标取最近创建的 active 目标，当前阶段取该目标首个未完成阶段。没有对应项时 ID 为 null。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [goals, current_goal_id, current_step_id, total_xp, recent_records]
+                properties:
+                  goals: {type: array, items: {$ref: '#/components/schemas/Goal'}}
+                  current_goal_id: {type: [string, 'null']}
+                  current_step_id: {type: [string, 'null']}
+                  total_xp: {type: integer, minimum: 0}
+                  recent_records:
+                    description: 最近 20 次阶段完成记录，按完成时间倒序。
+                    type: array
+                    maxItems: 20
+                    items: {$ref: '#/components/schemas/Completion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /goals:
+    post:
+      operationId: createGoal
+      summary: 根据学习目标生成 3 至 5 个阶段，并建立专属学习会话
+      description: 目标、通过校验的完整计划和会话在同一事务提交。按用户和幂等键去重，成功重试返回同一目标。规划失败可用原键重试。
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: {type: string, minLength: 1, maxLength: 500}
+      responses:
+        '201':
+          description: 已生成目标与阶段，幂等重放返回相同标识
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Goal'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /conversations/{conversation_id}/messages:
+    parameters:
+      - name: conversation_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    get:
+      operationId: getMessages
+      summary: 加载按发送顺序排列的消息、来源与生成状态
+      responses:
+        '200':
+          description: 该会话的持久化历史
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Message'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      operationId: streamReply
+      summary: 提交一轮学习或陪伴对话，逐步返回来源、文本与角色动作
+      description: |
+        使用 fetch POST 读取 text/event-stream。先提交用户消息和状态为 streaming 的助手消息，然后发送 meta。
+        同一会话同时只生成一轮。已完成的同键请求重放持久化回复，未结束的请求返回 409。
+        断线或下游出错时保存可用文本、保留用户消息，将助手消息标记 failed；恢复时以 GET 历史为准。
+        同键同内容重试失败轮次时复用原来的消息 ID，以新答案覆盖该轮草稿。
+        delta 表示文本增量，客户端以 done.message 替换草稿。服务端在完成持久化后发送 done。
+        知识讲解可通过 sources 返回真实知乎结果。用户表达疲惫时可直接发出 sleepy 状态并回应。
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: {type: string, minLength: 1, maxLength: 8000}
+      responses:
+        '200':
+          description: |
+            每帧使用 event 名和一行 JSON data，空行分隔。首帧 meta，随后 state、sources 和 delta 按生成进度出现。
+            每次 sources 替换本轮的完整来源列表。正常终帧为 done，流已开启后发生错误时发送 error 并关闭。
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: |+
+                event: meta
+                data: {"user_message_id":"m1","assistant_message_id":"m2"}
+
+                event: state
+                data: {"companion_state":"sleepy"}
+
+                event: delta
+                data: {"text":"今天先休息，下一次从 Channel 继续。"}
+
+                event: done
+                data: {"message":{"id":"m2","request_id":"turn-1","role":"assistant","content":"今天先休息，下一次从 Channel 继续。","status":"completed","companion_state":"sleepy","sources":[],"created_at":"2026-12-02T06:00:00Z"}}
+
+              x-event-schemas:
+                meta:
+                  type: object
+                  required: [user_message_id, assistant_message_id]
+                  properties:
+                    user_message_id: {$ref: '#/components/schemas/Id'}
+                    assistant_message_id: {$ref: '#/components/schemas/Id'}
+                state:
+                  type: object
+                  required: [companion_state]
+                  properties:
+                    companion_state: {$ref: '#/components/schemas/CompanionState'}
+                sources:
+                  type: object
+                  required: [sources]
+                  properties:
+                    sources: {type: array, items: {$ref: '#/components/schemas/Source'}}
+                delta:
+                  type: object
+                  required: [text]
+                  properties:
+                    text: {type: string}
+                done:
+                  type: object
+                  required: [message]
+                  properties:
+                    message: {$ref: '#/components/schemas/Message'}
+                error: {$ref: '#/components/schemas/Error'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /goals/{goal_id}/steps/{step_id}/completion:
+    parameters:
+      - name: goal_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+      - name: step_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    put:
+      operationId: completeStep
+      summary: 确认阶段完成，领取一次 XP
+      description: 检验目标与阶段的归属后在事务内记录完成。并发点击及重试均返回同一条完成记录。客户端重新读取 /home 更新总 XP 和进度。
+      responses:
+        '200':
+          description: 本次或此前生成的阶段完成记录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Completion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /memories:
+    get:
+      operationId: getMemories
+      summary: 查看已提取的学习记忆与表达偏好
+      responses:
+        '200':
+          description: 该用户的长期记忆
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Memory'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /memories/{memory_id}:
+    parameters:
+      - name: memory_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    delete:
+      operationId: deleteMemory
+      summary: 删除一条长期记忆
+      description: 从该用户的长期记忆和后续模型上下文中移除这条记录。重复删除返回 204。
+      responses:
+        '204': {description: 当前用户名下已无此记忆记录}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: kanshan_session
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 客户端为一次用户操作生成的随机标识，网络重试沿用同一值。
+      schema: {type: string, minLength: 1, maxLength: 128}
+  schemas:
+    Id: {type: string, minLength: 1}
+    CompanionState:
+      type: string
+      enum: [idle, happy, thinking, encouraging, sleepy, curious]
+    Goal:
+      type: object
+      required: [id, title, status, conversation_id, steps]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string}
+        status: {type: string, enum: [active, archived]}
+        conversation_id: {$ref: '#/components/schemas/Id'}
+        steps:
+          description: 按学习顺序返回，首个未完成阶段为该目标的当前任务。
+          type: array
+          minItems: 3
+          maxItems: 5
+          items:
+            type: object
+            required: [id, title, description, completed]
+            properties:
+              id: {$ref: '#/components/schemas/Id'}
+              title: {type: string}
+              description: {type: string, description: 本阶段的学习内容和完成任务。}
+              completed: {type: boolean}
+    Source:
+      type: object
+      description: 由知乎检索适配器根据真实响应整理。摘要可为空，链接指向来源原文。
+      required: [id, title, excerpt, url, provider]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string, minLength: 1}
+        excerpt: {type: string}
+        url:
+          type: string
+          format: uri
+          pattern: '^https://'
+          description: 适配器解析 URL 并验证 hostname 为 zhihu.com 或其子域，保留来源原文链接的路径和查询参数。
+        provider: {type: string, const: zhihu}
+    Message:
+      type: object
+      required: [id, request_id, role, content, status, sources, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        request_id: {type: string, description: 本轮请求的 Idempotency-Key}
+        role: {type: string, enum: [user, assistant]}
+        content: {type: string}
+        status: {type: string, enum: [streaming, completed, failed]}
+        companion_state: {$ref: '#/components/schemas/CompanionState'}
+        sources: {type: array, items: {$ref: '#/components/schemas/Source'}}
+        created_at: {type: string, format: date-time}
+    Completion:
+      type: object
+      required: [goal_id, step_id, xp_awarded, completed_at]
+      properties:
+        goal_id: {$ref: '#/components/schemas/Id'}
+        step_id: {$ref: '#/components/schemas/Id'}
+        xp_awarded: {type: integer, minimum: 0}
+        completed_at: {type: string, format: date-time}
+    Memory:
+      type: object
+      required: [id, kind, content, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        kind: {type: string, enum: [preference, learning]}
+        content: {type: string}
+        updated_at: {type: string, format: date-time}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, description: 稳定错误码，供客户端处理。}
+        message: {type: string, description: 可向用户展示的信息。}
+  responses:
+    Unauthorized:
+      description: 会话 Cookie 无效或过期，需重新引导会话
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    InvalidRequest:
+      description: 请求体、字段或幂等键未通过验证
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: 该用户的资源不存在
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: 幂等键已用于不同输入 (idempotency_conflict)，或请求仍在执行 (in_progress)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: 规划、模型或检索服务暂时不可用
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
