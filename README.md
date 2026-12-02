@@ -76,4 +76,4 @@ LEARNING_DATA_SOURCE="$PWD/server/api/data/compose" docker compose up --build -d
 2. 按 [系统架构](docs/ARCHITECTURE.md) 和 [接口契约](packages/shared/openapi.yaml) 开发服务端，前端按 [页面任务清单](plans/WEB-TASKS.md) 同步接入。
 3. 使用 [三分钟演示与回归脚本](docs/DEMO.md) 验收真实搜索、流式教学和跨次恢复。
 
-本地检查可运行 `npm run build:web` 和 `npm run test:api`。前者包含类型检查，后者覆盖数据库迁移、重启后的归属约束与 XP 去重。
+本地检查可运行 `npm run build:web`、`npm run test:web` 和 `npm run test:api`。Web 构建包含类型检查，Web 测试覆盖教学流程图解析与不完整内容回退，API 测试覆盖数据库迁移、重启后的归属约束与 XP 去重。
