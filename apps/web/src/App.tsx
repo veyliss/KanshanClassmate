@@ -277,9 +277,11 @@ export function App() {
       }
       setTitle('')
       setNewGoalOpen(false)
-      if (data && requestVersion === navigationVersion.current) {
-        setStepID(null)
-        navigate('roadmap')
+      if (requestVersion === navigationVersion.current) {
+        if (data) {
+          setStepID(null)
+          navigate('roadmap')
+        }
         setState('curious')
       }
     } catch (cause) {
