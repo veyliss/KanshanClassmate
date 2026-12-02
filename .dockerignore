@@ -1,0 +1,10 @@
+.git
+**/.DS_Store
+**/node_modules
+**/dist
+**/.env*
+**/*.db*
+server/api/data/
+server/api/bin/
+skills/zhihu/
+docs/
