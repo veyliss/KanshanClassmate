@@ -7,6 +7,11 @@ services:
       GIN_MODE: release
       HTTP_ADDR: "0.0.0.0:8080"
       SQLITE_PATH: /data/kanshan.db
+      LLM_BASE_URL: "${LLM_BASE_URL:-https://api.openai.com/v1}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      ZHIHU_ACCESS_SECRET: "${ZHIHU_ACCESS_SECRET:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
     volumes:
       - "${LEARNING_DATA_SOURCE:-learning-data}:/data"
     restart: unless-stopped
