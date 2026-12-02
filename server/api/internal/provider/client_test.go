@@ -11,6 +11,21 @@ import (
 	"testing"
 )
 
+func TestDeepSeekModelOverrideAndLegacyConfig(t *testing.T) {
+	t.Setenv("DEEPSEEK_API_KEY", "deepseek-key")
+	t.Setenv("DEEPSEEK_MODEL", "deepseek-v4-pro")
+	t.Setenv("LLM_BASE_URL", "https://legacy.example/v1")
+	t.Setenv("LLM_API_KEY", "legacy-key")
+	t.Setenv("LLM_MODEL", "legacy-model")
+	if got := FromEnv(); got.Model != "deepseek-v4-pro" || got.BaseURL != "https://api.deepseek.com" || got.APIKey != "deepseek-key" {
+		t.Fatal("DeepSeek configuration did not use the selected model and its own endpoint")
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	if got := FromEnv(); got.Model != "legacy-model" || got.BaseURL != "https://legacy.example/v1" || got.APIKey != "legacy-key" {
+		t.Fatal("legacy LLM configuration changed")
+	}
+}
+
 func TestPlanRejectsIncompleteOrOutOfRangeResponses(t *testing.T) {
 	for _, test := range []struct {
 		name, content, finish string

@@ -53,9 +53,9 @@ LEARNING_DATA_SOURCE="$PWD/server/api/data/compose" docker compose up --build -d
 
 直答、知识库、PDF/PPT 等能力已封装为可配置的 [知乎工具模块](docs/ZHIHU-TOOLS.md)，提供 16 个命令入口。配置检查与工具列表可运行 `npm run zhihu:tools -- -env-file ../../.env list`。
 
-学习规划与教学使用单独配置的模型服务，对应 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。模型服务需要支持 Chat Completions、JSON 对象输出和 SSE。
+在项目根目录的 `.env` 中填入 `DEEPSEEK_API_KEY`，看山就会使用 DeepSeek 官方的 `deepseek-flash` 生成学习计划和流式讲解。规划请求使用 JSON 输出，教学请求逐段返回正文。两者都使用非思考模式。可通过 `DEEPSEEK_MODEL` 指定其他受支持的模型。[申请 API Key](https://platform.deepseek.com/api_keys) · [DeepSeek 官方接口文档](https://api-docs.deepseek.com/zh-cn/)
 
-配置项示例见 [.env.example](.env.example)。修改 `.env` 后，运行 `docker compose up -d` 应用配置。直接用 Go 开发启动时，将同名变量导出到启动终端环境。
+`npm run dev:api` 和 Compose 的 API 服务都读取根目录的 `.env`，已导出的同名环境变量优先。首次使用可参考 [.env.example](.env.example)。修改后重启本地 API，或运行 `docker compose up -d --build api`。使用其他兼容服务时，留空 `DEEPSEEK_API_KEY` 并设置 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。
 
 公网 HTTPS 部署设置 `COOKIE_SECURE=true`，匿名会话以 HttpOnly Cookie 保留 30 天。阶段完成固定获得 10 XP，同一阶段只奖励一次。记忆删除会令后续教学跳过删除前的对话上下文，历史仍能在学习空间查看。
 

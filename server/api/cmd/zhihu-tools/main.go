@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"kanshan.local/api/internal/envfile"
 	"kanshan.local/api/internal/zhihu"
 )
 
@@ -49,6 +50,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func loadEnvFile(path string) error {
+	return envfile.Load(path, func(key string) bool { return strings.HasPrefix(key, "ZHIHU_") })
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) error {

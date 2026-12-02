@@ -95,6 +95,6 @@ answer, err := client.Chat(ctx, zhihu.ChatRequest{
 })
 ```
 
-现有教学流程的知乎搜索已复用此模块，检索保留 15 秒超时。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和普通教学继续使用原有 `LLM_*` 配置，知乎直答由工具调用入口按需调用。直答字段保证和原有规划所需的 JSON 对象输出各有自己的请求校验。
+现有教学流程的知乎搜索已复用此模块，检索保留 15 秒超时。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和流式教学使用独立配置的 DeepSeek 或其他兼容模型。知乎直答由工具调用入口按需调用。[模型与知乎配置](../README.md#模型与知乎配置)
 
 本轮测试使用本地 HTTP 上游，真实账号授权、额度和生成效果保留到后续联调验收。

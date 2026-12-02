@@ -1,4 +1,5 @@
-package main
+// Package envfile reads selected server settings from a local dotenv file.
+package envfile
 
 import (
 	"bufio"
@@ -9,10 +10,10 @@ import (
 	"unicode"
 )
 
-func loadEnvFile(path string) error {
+func Load(path string, include func(string) bool) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("无法打开指定的环境配置文件")
+		return fmt.Errorf("无法打开指定的环境配置文件: %w", err)
 	}
 	defer file.Close()
 	values := make(map[string]string)
@@ -28,7 +29,7 @@ func loadEnvFile(path string) error {
 		}
 		key, value, found := strings.Cut(line, "=")
 		key = strings.TrimSpace(key)
-		if !strings.HasPrefix(key, "ZHIHU_") {
+		if !include(key) {
 			continue
 		}
 		if !found || !validEnvKey(key) {

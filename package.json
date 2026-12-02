@@ -6,7 +6,7 @@
   "scripts": {
     "dev:web": "npm run dev --workspace @kanshan/web",
     "dev:desktop": "npm run dev --workspace @kanshan/desktop",
-    "dev:api": "cd server/api && go run ./cmd/api",
+    "dev:api": "cd server/api && go run ./cmd/api -env-file-if-exists ../../.env",
     "build:web": "npm run build --workspace @kanshan/web",
     "check:web": "npm run typecheck --workspace @kanshan/web",
     "test:api": "cd server/api && go test ./...",

@@ -7,6 +7,8 @@ services:
       GIN_MODE: release
       HTTP_ADDR: "0.0.0.0:8080"
       SQLITE_PATH: /data/kanshan.db
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DEEPSEEK_MODEL: "${DEEPSEEK_MODEL:-}"
       LLM_BASE_URL: "${LLM_BASE_URL:-https://api.openai.com/v1}"
       LLM_API_KEY: "${LLM_API_KEY:-}"
       LLM_MODEL: "${LLM_MODEL:-}"
