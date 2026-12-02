@@ -2,7 +2,7 @@
 
 一个能接续上次学习的 AI 伙伴。用户在 Web 学习空间建立目标，结合真实知乎来源学完一个阶段，下次打开时，看山记得上次学到哪里。Electron 桌面端复用同一套界面。
 
-**当前进度为工程骨架。** 首页展示原始刘看山待机动画，并通过真实请求检测 Go API 与 SQLite 的连接。Go 启动时会建立数据库。学习规划、知乎检索、AI 对话、记忆管理和 XP 已定义数据结构与接口，等待业务实现。桌面端目前提供开发窗口。
+**学习闭环已完成本地验收。** Web 支持创建 3～5 阶段的目标、流式教学、知乎原文来源、学习进度、XP 和记忆管理。Electron 提供透明置顶桌宠、拖拽及快捷面板。模型和知乎适配器已实现，本地端到端验收使用隔离的测试上游，真实调用待配置服务端凭证。所有开发任务与验收状态统一保存在 [plans](plans/README.md)。
 
 ## 本地启动
 
@@ -19,9 +19,9 @@ npm run dev:api
 npm run dev:web
 ```
 
-打开 [本地学习空间](http://127.0.0.1:5173)，底部应显示“学习服务已连接”。可以单独访问 [API 健康检查](http://127.0.0.1:18080/api/v1/health)，成功结果为 `{"status":"ok"}`。当前启动路径只依赖本地数据库。
+打开 [本地学习空间](http://127.0.0.1:5173) 创建学习目标。可以单独访问 [API 健康检查](http://127.0.0.1:18080/api/v1/health)，成功结果为 `{"status":"ok"}`。会话与历史可直接读取，规划和教学需要模型配置。
 
-要体验桌面窗口，在 Web 与 API 运行时另开终端执行 `npm run dev:desktop`。首次启动 Electron 时需要下载对应平台的运行时。
+要体验桌面伙伴，在 Web 与 API 运行时另开终端执行 `npm run dev:desktop`。点击角色打开快捷面板，拖动「刘看山」标签移动窗口。使用 Compose 的 Web 时执行 `DESKTOP_WEB_URL=http://127.0.0.1:8088 npm run dev:desktop`。首次启动 Electron 时需要下载对应平台的运行时。
 
 | 配置 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -46,6 +46,13 @@ mkdir -p server/api/data/compose
 LEARNING_DATA_SOURCE="$PWD/server/api/data/compose" docker compose up --build -d
 ```
 
+
+### 模型与知乎配置
+
+将 [.env.example](.env.example) 的模型和知乎配置项添加到本机 `.env`。已有的数据库目录配置继续沿用。填写 `LLM_BASE_URL`（以 `/v1` 为常见路径）、`LLM_API_KEY`、`LLM_MODEL` 和 `ZHIHU_ACCESS_SECRET` 后，重新运行 `docker compose up -d` 应用配置。模型服务需要支持 Chat Completions、JSON 对象输出和 SSE。直接用 Go 开发启动时，将同名变量导出到启动终端环境。
+
+公网 HTTPS 部署设置 `COOKIE_SECURE=true`，匿名会话以 HttpOnly Cookie 保留 30 天。阶段完成固定获得 10 XP，同一阶段只奖励一次。记忆删除会令后续教学跳过删除前的对话上下文，历史仍能在学习空间查看。
+
 ## 工程地图
 
 | 位置 | 用途 |
@@ -59,8 +66,8 @@ LEARNING_DATA_SOURCE="$PWD/server/api/data/compose" docker compose up --build -d
 
 ## 开发入口
 
-1. 阅读 [产品需求与开发顺序](docs/PRD.md)，确认第一条验收路径。
-2. 按 [系统架构](docs/ARCHITECTURE.md) 和 [接口契约](packages/shared/openapi.yaml) 开发服务端，前端按 [页面任务清单](docs/WEB-TASKS.md) 同步接入。
+1. 从本地 [开发计划](plans/README.md) 查看各阶段任务、依赖与验收状态。
+2. 按 [系统架构](docs/ARCHITECTURE.md) 和 [接口契约](packages/shared/openapi.yaml) 开发服务端，前端按 [页面任务清单](plans/WEB-TASKS.md) 同步接入。
 3. 使用 [三分钟演示与回归脚本](docs/DEMO.md) 验收真实搜索、流式教学和跨次恢复。
 
 本地检查可运行 `npm run build:web` 和 `npm run test:api`。前者包含类型检查，后者覆盖数据库迁移、重启后的归属约束与 XP 去重。
