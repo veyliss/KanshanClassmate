@@ -14,7 +14,7 @@ export function Companion({ state }: { state: CompanionState }) {
   return <div className="companion">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcSet={still} />
-      <img src={images[state]} alt={`刘看山，${labels[state]}`} width="320" height="320" />
+      <img src={images[state]} alt="刘看山" width="320" height="320" />
     </picture>
     <p role="status">{labels[state]}</p>
   </div>
