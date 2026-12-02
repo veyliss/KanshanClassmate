@@ -1,0 +1,14 @@
+{
+  "name": "kanshan-companion",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["apps/web", "apps/desktop"],
+  "scripts": {
+    "dev:web": "npm run dev --workspace @kanshan/web",
+    "dev:desktop": "npm run dev --workspace @kanshan/desktop",
+    "dev:api": "cd server/api && go run ./cmd/api",
+    "build:web": "npm run build --workspace @kanshan/web",
+    "check:web": "npm run typecheck --workspace @kanshan/web",
+    "test:api": "cd server/api && go test ./..."
+  }
+}
