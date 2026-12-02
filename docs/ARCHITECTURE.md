@@ -70,7 +70,7 @@ flowchart LR
 
 按仓库随附的知乎指南，Go 的检索适配器调用 `GET /api/v1/content/zhihu_search`，传 `Query` 与 `Count`，附服务端 Bearer Access Secret 和秒级 `X-Request-Timestamp`。解析 HTTP 状态及响应中的 `Code`，从 `Data.Items` 取 `Title`、`ContentText` 和 `Url`。摘要按纯文本展示，保存原始链接（含溯源参数），点击时仅允许有效的知乎 HTTPS 链接。搜索无结果、凭证无效和限流分别反馈；日常问候直接走陪伴分支。[仓库随附的 HTTP 指南](../skills/zhihu/references/http-api.md)
 
-模型适配器提供路径规划和流式教学两种调用。规划响应用结构化字段校验阶段数、顺序和非空标题；教学输入只包含本次需要的进度、近期消息、选定的记忆与带编号的真实摘要。复杂问题的知乎直答属于可选扩展。服务端从部署环境读取凭证；实际额度在接入时按账号核对。
+模型适配器提供路径规划和流式教学两种调用。规划响应用结构化字段校验阶段数、顺序和非空标题；教学输入只包含本次需要的进度、近期消息、选定的记忆与带编号的真实摘要。模型服务通过 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL` 独立配置，知乎内容接口通过 `ZHIHU_ACCESS_SECRET` 认证。服务端从部署环境读取凭证；实际额度在接入时按账号核对。
 
 ## 数据所有权
 

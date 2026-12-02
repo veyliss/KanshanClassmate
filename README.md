@@ -49,7 +49,11 @@ LEARNING_DATA_SOURCE="$PWD/server/api/data/compose" docker compose up --build -d
 
 ### 模型与知乎配置
 
-将 [.env.example](.env.example) 的模型和知乎配置项添加到本机 `.env`。已有的数据库目录配置继续沿用。填写 `LLM_BASE_URL`（以 `/v1` 为常见路径）、`LLM_API_KEY`、`LLM_MODEL` 和 `ZHIHU_ACCESS_SECRET` 后，重新运行 `docker compose up -d` 应用配置。模型服务需要支持 Chat Completions、JSON 对象输出和 SSE。直接用 Go 开发启动时，将同名变量导出到启动终端环境。
+知乎开放平台的内容接口用于检索知识来源，Access Secret 配置到本机 `.env` 的 `ZHIHU_ACCESS_SECRET`。当前实现接入知乎搜索，认证方式见 [官方授权手册](https://developer.zhihu.com/docs?key=authorization)。
+
+学习规划与教学使用单独配置的模型服务，对应 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。模型服务需要支持 Chat Completions、JSON 对象输出和 SSE。
+
+配置项示例见 [.env.example](.env.example)。修改 `.env` 后，运行 `docker compose up -d` 应用配置。直接用 Go 开发启动时，将同名变量导出到启动终端环境。
 
 公网 HTTPS 部署设置 `COOKIE_SECURE=true`，匿名会话以 HttpOnly Cookie 保留 30 天。阶段完成固定获得 10 XP，同一阶段只奖励一次。记忆删除会令后续教学跳过删除前的对话上下文，历史仍能在学习空间查看。
 
