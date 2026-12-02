@@ -1,0 +1,78 @@
+:root {
+  color-scheme: light;
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #193e49;
+  background: #f7f6eb;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+.workspace {
+  min-height: 100vh;
+  min-height: 100svh;
+  max-width: 74rem;
+  margin: 0 auto;
+  padding: 0 clamp(1.5rem, 6vw, 5rem);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+.masthead, .service-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding-block: clamp(1rem, 3vh, 1.75rem);
+}
+.masthead { border-bottom: 1px solid #c5cfc8; }
+.masthead span:first-child { font-weight: 650; }
+.masthead span:last-child { font-size: .875rem; }
+.welcome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(2rem, 6vw, 6rem);
+  padding-block: 3rem;
+}
+.portrait {
+  width: clamp(14rem, 31vw, 22rem);
+  aspect-ratio: 5/6;
+  background: #c8e6df;
+  border-radius: 50% 50% 46% 46% / 42% 42% 32% 32%;
+  display: grid;
+  align-items: center;
+}
+.portrait img { display: block; width: 100%; height: auto; }
+.welcome-text h1 {
+  margin: 0;
+  font: 700 clamp(3rem, 6.7vw, 5.3rem)/1.12 "Songti SC", "STSong", "SimSun", serif;
+  letter-spacing: -.055em;
+}
+.welcome-text p { margin: 1.3rem 0 0; line-height: 1.85; font-size: clamp(1rem, 1.7vw, 1.28rem); }
+.service-panel { border-top: 1px solid #c5cfc8; min-height: 6rem; }
+.connection { display: flex; align-items: center; gap: .75rem; font-size: .95rem; }
+.connection small { display: block; padding-top: .25rem; color: #586660; }
+.indicator { width: .65rem; height: .65rem; border-radius: 50%; background: #79837f; flex: none; }
+.indicator.online { background: #267465; }
+.indicator.offline { background: #bc5c35; }
+button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #889d95;
+  border-radius: .35rem;
+  padding: .65rem 1.25rem;
+  min-height: 44px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:focus-visible { outline: 3px solid #267465; outline-offset: 3px; }
+button:hover:enabled { background: #dcebe3; }
+button:disabled { opacity: .55; cursor: wait; }
+@media (max-width: 600px) {
+  .welcome { flex-direction: column; gap: 1.8rem; padding-block: 2rem; }
+  .portrait { width: clamp(9rem, 44vw, 13.5rem); }
+  .welcome-text { text-align: center; }
+  .welcome-text p { margin-top: .75rem; }
+  .service-panel { min-height: 5.2rem; gap: .6rem; }
+}
