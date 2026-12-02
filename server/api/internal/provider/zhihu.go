@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"html"
-	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"kanshan.local/api/internal/zhihu"
 )
 
 type Source struct {
@@ -22,65 +23,24 @@ type Source struct {
 }
 
 func (c *Client) Search(ctx context.Context, query string) ([]Source, error) {
-	if c == nil || c.ZhihuSecret == "" {
+	if c == nil {
 		return nil, &Error{"zhihu_not_configured", "知乎检索尚未配置，请在服务端设置 Access Secret。"}
 	}
-	base := c.ZhihuBaseURL
-	if base == "" {
-		base = "https://developer.zhihu.com/api/v1/content"
-	}
-	endpoint, err := serviceURL(base, "/zhihu_search")
+	client, err := zhihu.New(zhihu.Config{
+		BaseURL: c.ZhihuBaseURL, AccessSecret: c.ZhihuSecret,
+		Timeout: 15 * time.Second, HTTPClient: c.HTTPClient,
+	})
 	if err != nil {
-		return nil, &Error{"zhihu_not_configured", "知乎检索地址配置无效。"}
+		return nil, searchError(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	u, _ := url.Parse(endpoint)
-	values := u.Query()
-	values.Set("Query", query)
-	values.Set("Count", "5")
-	u.RawQuery = values.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	result, err := client.SearchZhihu(ctx, zhihu.SearchOptions{Query: query, Count: 5})
 	if err != nil {
-		return nil, err
+		return nil, searchError(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.ZhihuSecret)
-	req.Header.Set("X-Request-Timestamp", strconv.FormatInt(time.Now().Unix(), 10))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return nil, &Error{"zhihu_unavailable", "知乎检索连接失败，请稍后重试。"}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, statusError("zhihu", resp.StatusCode)
-	}
-	var payload struct {
-		Code *int
-		Data *struct {
-			Items []struct{ Title, ContentText, Url string }
-		}
-	}
-	if err := decodeLimited(resp.Body, &payload); err != nil || payload.Code == nil {
-		return nil, &Error{"zhihu_invalid_response", "知乎检索返回了无法识别的数据。"}
-	}
-	// The API uses its own business codes even on HTTP 200.
-	switch *payload.Code {
-	case 0:
-	case 20001:
-		return nil, statusError("zhihu", http.StatusUnauthorized)
-	case 30001:
-		return nil, statusError("zhihu", http.StatusTooManyRequests)
-	default:
-		return nil, statusError("zhihu", http.StatusServiceUnavailable)
-	}
-	if payload.Data == nil || payload.Data.Items == nil {
-		return nil, &Error{"zhihu_invalid_response", "知乎检索返回了无法识别的数据。"}
-	}
-	sources := make([]Source, 0, len(payload.Data.Items))
+	sources := make([]Source, 0, len(result.Items))
 	seen := make(map[string]bool)
-	for _, item := range payload.Data.Items {
-		u, err := url.Parse(item.Url)
+	for _, item := range result.Items {
+		u, err := url.Parse(item.URL)
 		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
 			continue
 		}
@@ -89,20 +49,32 @@ func (c *Client) Search(ctx context.Context, query string) ([]Source, error) {
 			continue
 		}
 		title := strings.TrimSpace(plainText(item.Title))
-		if title == "" || seen[item.Url] {
+		if title == "" || seen[item.URL] {
 			continue
 		}
-		seen[item.Url] = true
-		hash := sha256.Sum256([]byte(item.Url))
+		seen[item.URL] = true
+		hash := sha256.Sum256([]byte(item.URL))
 		sources = append(sources, Source{
 			ID: hex.EncodeToString(hash[:]), Title: title, Excerpt: plainText(item.ContentText),
-			URL: item.Url, Provider: "zhihu",
+			URL: item.URL, Provider: "zhihu",
 		})
 	}
-	if len(payload.Data.Items) > 0 && len(sources) == 0 {
+	if len(result.Items) > 0 && len(sources) == 0 {
 		return nil, &Error{"zhihu_invalid_response", "知乎检索结果缺少有效的原文来源。"}
 	}
 	return sources, nil
+}
+
+func searchError(err error) error {
+	var upstream *zhihu.Error
+	if errors.As(err, &upstream) {
+		code := upstream.Code
+		if code == "invalid_config" {
+			code = "not_configured"
+		}
+		return &Error{Code: "zhihu_" + code, Message: upstream.Message}
+	}
+	return &Error{Code: "zhihu_unavailable", Message: "知乎检索暂时不可用，请稍后重试。"}
 }
 
 var markupTag = regexp.MustCompile(`</?[a-zA-Z][a-zA-Z0-9:_-]*(?:[[:space:]][^<>]*)?/?>`)
