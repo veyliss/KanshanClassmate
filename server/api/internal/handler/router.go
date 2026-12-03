@@ -27,5 +27,6 @@ func NewRouter(db *sql.DB, client *provider.Client) *gin.Engine {
 	registerKnowledgeCards(routes, db)
 	registerReviewTasks(routes, db)
 	registerCompanion(routes, db)
+	registerPathAdjustments(routes, db, client)
 	return router
 }

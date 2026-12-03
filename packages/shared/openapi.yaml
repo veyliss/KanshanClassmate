@@ -154,6 +154,100 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '409': {$ref: '#/components/responses/Conflict'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /goals/{goal_id}/path-versions:
+    parameters:
+      - name: goal_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    get:
+      operationId: getPathVersions
+      summary: 查看学习路径版本记录
+      description: 仅返回当前用户目标的版本，按版本号倒序排列。历史版本保留当时的阶段顺序、调整反馈和说明。
+      responses:
+        '200':
+          description: 目标的路径版本记录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions: {type: array, items: {$ref: '#/components/schemas/PathVersion'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/path-adjustments:
+    parameters:
+      - name: goal_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    post:
+      operationId: createPathAdjustment
+      summary: 根据明确反馈生成剩余学习阶段的调整草案
+      description: |
+        先校验目标归属、expected_version 和可调整阶段，再在数据库事务外调用模型。
+        模型依据当前阶段完成情况、用户反馈以及同目标最多 12 条未掌握复习要点生成建议，已完成阶段原样保留。
+        调整后的完整路径仍为 3 至 5 个阶段，至少替换一个阶段。新阶段数下限为 max(1,3-已完成数)，上限为 5-已完成数。
+        生成草案不会改变当前路径、阶段完成记录或 XP。模型失败不保存草案，不修改路径。
+        生成期间版本或阶段进度变化时返回 path_changed。没有可调整阶段时返回 path_adjustment_unavailable。
+        请求体上限为 16 KiB，只接受 feedback、expected_version 字段和单个 JSON 对象。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [feedback, expected_version]
+              properties:
+                feedback: {type: string, minLength: 1, maxLength: 800, description: 具体的学习反馈，不能只包含空白。}
+                expected_version: {type: integer, minimum: 1}
+      responses:
+        '201':
+          description: 尚未生效的调整草案
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PathAdjustment'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/PathConflict'}
+        '500': {$ref: '#/components/responses/StorageError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /goals/{goal_id}/path-adjustments/{adjustment_id}/confirm:
+    parameters:
+      - name: goal_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+      - name: adjustment_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    put:
+      operationId: confirmPathAdjustment
+      summary: 确认调整草案并发布新路径版本
+      description: |
+        空请求体。仅在草案所依据的路径版本与阶段完成情况仍有效时确认。
+        在同一事务内发布新版本，保留已完成阶段、原会话和历史学习记录。未完成阶段由草案替换。
+        同一草案重复确认返回此前发布的 path_version，不重复创建阶段或发放 XP。
+      responses:
+        '200':
+          description: 该草案发布的路径版本
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path_version]
+                properties:
+                  path_version: {type: integer, minimum: 1}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/PathConflict'}
+        '500': {$ref: '#/components/responses/StorageError'}
   /conversations/{conversation_id}/messages:
     parameters:
       - name: conversation_id
@@ -274,6 +368,7 @@ paths:
               schema: {$ref: '#/components/schemas/Completion'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/PathConflict'}
   /learning-summary:
     get:
       operationId: getDailyLearningSummary
@@ -525,25 +620,62 @@ components:
             - {type: 'null'}
     Goal:
       type: object
-      required: [id, title, status, conversation_id, steps]
+      required: [id, title, status, conversation_id, path_version, steps]
       properties:
         id: {$ref: '#/components/schemas/Id'}
         title: {type: string}
         status: {type: string, enum: [active, archived]}
         conversation_id: {$ref: '#/components/schemas/Id'}
+        path_version: {type: integer, minimum: 1, description: 当前已发布学习路径的版本号。}
         steps:
-          description: 按学习顺序返回，首个未完成阶段为该目标的当前任务。
+          description: 按学习顺序返回，首个未完成阶段为该目标的当前任务。新计划和已确认调整为 3 至 5 个阶段，旧路径可能只有 1 至 2 个阶段。
           type: array
-          minItems: 3
+          minItems: 1
           maxItems: 5
-          items:
-            type: object
-            required: [id, title, description, completed]
-            properties:
-              id: {$ref: '#/components/schemas/Id'}
-              title: {type: string}
-              description: {type: string, description: 本阶段的学习内容和完成任务。}
-              completed: {type: boolean}
+          items: {$ref: '#/components/schemas/LearningStep'}
+    LearningStep:
+      type: object
+      required: [id, title, description, completed]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string}
+        description: {type: string, description: 本阶段的学习内容和完成任务。}
+        completed: {type: boolean}
+    PathDraftStep:
+      type: object
+      additionalProperties: false
+      required: [title, description]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 160}
+        description: {type: string, minLength: 1, maxLength: 1200}
+    PathVersion:
+      type: object
+      required: [version, reason, feedback, created_at, steps]
+      properties:
+        version: {type: integer, minimum: 1}
+        reason: {type: string, maxLength: 500}
+        feedback: {type: string, maxLength: 800}
+        created_at: {type: string, format: date-time}
+        steps: {type: array, minItems: 1, maxItems: 5, description: 已发布版本的阶段快照。旧路径可能只有 1 至 2 个阶段，新的调整版本合计为 3 至 5 个阶段。, items: {$ref: '#/components/schemas/LearningStep'}}
+    PathAdjustment:
+      type: object
+      required: [id, base_version, feedback, reason, kept_steps, replacement_steps]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        base_version: {type: integer, minimum: 1}
+        feedback: {type: string, minLength: 1, maxLength: 800}
+        reason: {type: string, minLength: 1, maxLength: 500}
+        kept_steps:
+          type: array
+          maxItems: 4
+          description: 按当前路径顺序保留的已完成阶段。
+          items: {$ref: '#/components/schemas/LearningStep'}
+        replacement_steps:
+          type: array
+          minItems: 1
+          maxItems: 5
+          description: 按新顺序替换未完成阶段，与 kept_steps 合计为 3 至 5 个阶段。
+          items: {$ref: '#/components/schemas/PathDraftStep'}
     Source:
       type: object
       description: 由知乎检索适配器根据真实响应整理。摘要可为空，链接指向来源原文。
@@ -686,6 +818,9 @@ components:
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     ReviewConflict:
       description: 复习任务版本已变化（review_conflict），需重新读取后提交
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    PathConflict:
+      description: 学习路径或阶段进度已变化（path_changed），或没有可调整阶段（path_adjustment_unavailable）
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unavailable:
       description: 规划、模型或检索服务暂时不可用

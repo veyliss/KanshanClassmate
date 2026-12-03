@@ -20,6 +20,7 @@ type Goal struct {
 	Title          string `json:"title"`
 	Status         string `json:"status"`
 	ConversationID string `json:"conversation_id"`
+	PathVersion    int    `json:"path_version"`
 	Steps          []Step `json:"steps"`
 }
 
@@ -68,16 +69,17 @@ type goalReader interface {
 
 // Both home and idempotent replays use the same user-scoped ordered projection.
 func readGoals(ctx context.Context, reader goalReader, userID string, key string) ([]Goal, error) {
-	query := `SELECT g.id, g.input, g.status, c.id, s.id, s.title, s.description, r.step_id IS NOT NULL
+	query := `SELECT g.id, g.input, g.status, c.id, g.path_version, s.id, s.title, s.description, r.step_id IS NOT NULL
 		FROM learning_goals g JOIN conversations c ON c.goal_id=g.id AND c.user_id=g.user_id
-		JOIN learning_steps s ON s.goal_id=g.id LEFT JOIN learning_records r ON r.step_id=s.id
+		JOIN path_version_steps p ON p.goal_id=g.id AND p.version=g.path_version
+		JOIN learning_steps s ON s.id=p.step_id LEFT JOIN learning_records r ON r.step_id=s.id
 		WHERE g.user_id=?`
 	args := []any{userID}
 	if key != "" {
 		query += " AND g.client_request_id=?"
 		args = append(args, key)
 	}
-	rows, err := reader.QueryContext(ctx, query+" ORDER BY g.created_at DESC, g.rowid DESC, s.position", args...)
+	rows, err := reader.QueryContext(ctx, query+" ORDER BY g.created_at DESC, g.rowid DESC, p.position", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +88,7 @@ func readGoals(ctx context.Context, reader goalReader, userID string, key string
 	for rows.Next() {
 		var goal Goal
 		var step Step
-		if err = rows.Scan(&goal.ID, &goal.Title, &goal.Status, &goal.ConversationID, &step.ID, &step.Title, &step.Description, &step.Completed); err != nil {
+		if err = rows.Scan(&goal.ID, &goal.Title, &goal.Status, &goal.ConversationID, &goal.PathVersion, &step.ID, &step.Title, &step.Description, &step.Completed); err != nil {
 			return nil, err
 		}
 		if len(goals) == 0 || goals[len(goals)-1].ID != goal.ID {
@@ -119,7 +121,7 @@ func CreateGoal(ctx context.Context, db *sql.DB, userID, key, title string, step
 	if goal, err := GoalByRequest(ctx, tx, userID, key, title); err != nil || goal != nil {
 		return goal, err
 	}
-	goal := Goal{ID: rand.Text(), Title: title, Status: "active", ConversationID: rand.Text(), Steps: steps}
+	goal := Goal{ID: rand.Text(), Title: title, Status: "active", ConversationID: rand.Text(), PathVersion: 1, Steps: steps}
 	_, err = tx.ExecContext(ctx, "INSERT INTO learning_goals(id,user_id,client_request_id,input) VALUES (?,?,?,?)", goal.ID, userID, key, title)
 	if err != nil {
 		return nil, err
@@ -199,6 +201,7 @@ func CompleteStep(ctx context.Context, db *sql.DB, userID, goalID, stepID string
 	const ownership = ` FROM learning_steps s JOIN learning_goals g ON g.id=s.goal_id
 		WHERE s.id=? AND g.id=? AND g.user_id=?`
 	_, err = tx.ExecContext(ctx, "INSERT INTO learning_records(step_id,xp_awarded) SELECT s.id,10"+ownership+
+		" AND EXISTS(SELECT 1 FROM path_version_steps p WHERE p.goal_id=g.id AND p.version=g.path_version AND p.step_id=s.id)"+
 		" ON CONFLICT(step_id) DO NOTHING", stepID, goalID, userID)
 	if err != nil {
 		return item, err
@@ -206,6 +209,13 @@ func CompleteStep(ctx context.Context, db *sql.DB, userID, goalID, stepID string
 	err = tx.QueryRowContext(ctx, `SELECT ?,step_id,xp_awarded,strftime('%Y-%m-%dT%H:%M:%SZ',completed_at)
 		FROM learning_records WHERE step_id IN (SELECT s.id`+ownership+")", goalID, stepID, goalID, userID).
 		Scan(&item.GoalID, &item.StepID, &item.XPAwarded, &item.CompletedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		var owned int
+		if ownershipErr := tx.QueryRowContext(ctx, "SELECT 1"+ownership, stepID, goalID, userID).Scan(&owned); ownershipErr != nil {
+			return item, ownershipErr
+		}
+		return item, ErrPathChanged
+	}
 	if err != nil {
 		return item, err
 	}

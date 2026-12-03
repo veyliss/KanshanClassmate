@@ -139,12 +139,13 @@ func ReadDailySummary(ctx context.Context, db *sql.DB, userID string, date time.
 
 func readNextLearningTask(ctx context.Context, tx *sql.Tx, userID string) (*DailySummaryTask, error) {
 	var next DailySummaryTask
-	err := tx.QueryRowContext(ctx, `SELECT g.id,g.input,s.id,s.title,s.position,
-		(SELECT COUNT(*) FROM learning_steps all_steps WHERE all_steps.goal_id=g.id)
-		FROM learning_goals g JOIN learning_steps s ON s.goal_id=g.id
+	err := tx.QueryRowContext(ctx, `SELECT g.id,g.input,s.id,s.title,p.position,
+		(SELECT COUNT(*) FROM path_version_steps all_steps WHERE all_steps.goal_id=g.id AND all_steps.version=g.path_version)
+		FROM learning_goals g JOIN path_version_steps p ON p.goal_id=g.id AND p.version=g.path_version
+		JOIN learning_steps s ON s.id=p.step_id
 		LEFT JOIN learning_records r ON r.step_id=s.id
 		WHERE g.user_id=? AND g.status='active' AND r.step_id IS NULL
-		ORDER BY g.created_at DESC,g.rowid DESC,s.position LIMIT 1`, userID).
+		ORDER BY g.created_at DESC,g.rowid DESC,p.position LIMIT 1`, userID).
 		Scan(&next.GoalID, &next.GoalTitle, &next.StepID, &next.StepTitle, &next.StepPosition, &next.StepCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
