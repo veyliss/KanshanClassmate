@@ -7,9 +7,11 @@ import { MascotMark, ReplySignature } from './MascotMark'
 import { CopyButton, Markdown } from './Markdown'
 import { Sources } from './Sources'
 import { KnowledgeCards, useKnowledgeCards } from './KnowledgeCards'
+import { LearningReview } from './LearningReview'
+import { draftWithReviewQuestion } from './reviewTask'
 import './learn.css'
 
-type Props = { onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string } }
+type Props = { onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string }; reviewID?: string | null; onExitReview: () => void }
 const states = new Set<CompanionState>(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 // Models sometimes include the ordinal in a generated title. The stage track supplies it here.
 function stageTitle(title: string) {
@@ -20,7 +22,7 @@ function readDraft(key: string) {
   try { return sessionStorage.getItem(key) || '' } catch { return '' }
 }
 
-export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest }: Props) {
+export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const [messages, setMessages] = useState<Message[]>([])
   const draftKey = `kanshan.draft.${goal.conversation_id}.${step.id}`
@@ -243,6 +245,14 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
     setAllSteps(showAll)
   }
 
+  function addReviewQuestion() {
+    const value = draftWithReviewQuestion(draft)
+    if (value === undefined) return false
+    updateDraft(value)
+    composerInput.current?.focus({ preventScroll: true })
+    return true
+  }
+
   return (
     <section className="learning-space" aria-label="阶段学习对话">
       <header className="learning-space-task">
@@ -290,6 +300,11 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
           </div>
         </div>
       </header>
+      {reviewID && <LearningReview key={`${reviewID}:${goal.id}:${step.id}`} taskID={reviewID} goalID={goal.id} stepID={step.id}
+        onUnauthorized={onUnauthorized} onQuestion={addReviewQuestion} onExit={() => {
+          onExitReview()
+          requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
+        }} />}
       <div className="learning-space-reading">
         <div
           ref={conversation}

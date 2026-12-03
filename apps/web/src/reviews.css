@@ -1,0 +1,58 @@
+.review-tasks { min-width: 0; margin-top: 25px; padding: 21px 0 8px; border-top: 1px solid var(--line, #d9e1d7); color: var(--ink, #193d34); }
+.review-tasks-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 9px; }
+.review-tasks-heading > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px 14px; }
+.review-tasks-heading h2 { margin: 0; font: 600 1.4rem/1.5 'Songti SC', STSong, SimSun, serif; letter-spacing: 0; }
+.review-tasks-heading span { color: var(--muted, #607368); font-size: .76rem; }
+.review-tasks-heading > button { flex-shrink: 0; min-height: 32px; padding-block: 3px; font-size: .77rem; }
+.review-tasks-list { margin: 0; padding: 0; list-style: none; }
+.review-tasks-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 17px; align-items: center; padding: 17px 0; }
+.review-tasks-list > li + li { border-top: 1px solid var(--line, #d9e1d7); }
+.review-task-focus { margin: 0 0 5px; color: var(--ink, #193d34); font-size: .94rem; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-task-context { margin: 0 0 5px; color: var(--muted, #607368); font-size: .77rem; line-height: 1.7; overflow-wrap: anywhere; }
+.review-task-context > span { padding-inline: 3px; color: #839186; }
+.review-task-status { color: var(--accent, #216555); font-size: .74rem; white-space: nowrap; }
+.review-task-status.status-needs_practice { color: #876039; }
+.review-task-status.status-pending { color: var(--muted, #607368); }
+.review-task-open { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; padding: 5px 10px; border-color: #c7d7c8; color: var(--accent, #216555); background: transparent; font-size: .78rem; white-space: nowrap; }
+.review-tasks-empty, .review-tasks-loading { margin: 14px 0; color: var(--muted, #607368); font-size: .85rem; line-height: 1.8; }
+.review-tasks-mastered { margin-top: 6px; border-top: 1px solid var(--line, #d9e1d7); }
+.review-tasks-mastered > summary { display: inline-flex; align-items: center; gap: 8px; padding: 13px 0 8px; color: var(--muted, #607368); font-size: .79rem; cursor: pointer; list-style: none; }
+.review-tasks-mastered > summary::-webkit-details-marker { display: none; }
+.review-tasks-mastered[open] > summary svg { transform: rotate(180deg); }
+.review-tasks-error { margin-top: 13px; color: #874a32; font-size: .83rem; }
+.review-tasks-error p { margin: 0 0 7px; }
+.review-tasks-error button { min-height: 32px; padding: 4px 9px; color: #874a32; border-color: #dcc9b9; font-size: .78rem; }
+
+.learning-review {
+  flex-shrink: 0; max-height: min(30dvh, 220px); overflow: auto; overscroll-behavior: contain;
+  padding: 10px var(--chat-gutter, 28px) 11px; border-bottom: 1px solid #d9e1d7; background: #f4f7ef; scrollbar-width: thin;
+}
+.learning-review-heading { display: flex; align-items: center; gap: 12px; }
+.learning-review-heading h2 { margin: 0; font-size: .82rem; color: var(--chat-accent, #216555); font-weight: 650; letter-spacing: 0; }
+.learning-space .learning-review-exit { display: grid; place-items: center; width: 28px; min-height: 28px; padding: 0; margin-left: auto; border: 0; background: transparent; color: var(--chat-muted, #607368); }
+.learning-review-focus { max-width: 68em; margin: 3px 0 7px; color: var(--chat-ink, #193d34); font-size: .87rem; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.learning-review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; }
+.learning-review-actions > div { display: inline-flex; align-items: center; gap: 6px; }
+.learning-space .learning-review-actions button { min-height: 31px; padding: 3px 9px; border: 1px solid #cbdac8; border-radius: 6px; background: #fff; color: var(--chat-accent, #216555); font-size: .76rem; }
+.learning-space .learning-review-actions .learning-review-question { padding-inline: 0; border-color: transparent; background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.learning-space .learning-review-actions button[aria-pressed='true'] { background: #e1ebdd; border-color: #a7bfa4; }
+.learning-review-hint { color: var(--chat-muted, #607368); font-size: .7rem; }
+.learning-review-feedback, .learning-review-loading { margin: 5px 0 0; color: var(--chat-accent, #216555); font-size: .77rem; line-height: 1.7; }
+.learning-review-error { margin: 5px 0 0; color: #874a32; font-size: .78rem; line-height: 1.7; }
+.learning-review-error p { margin: 0; }
+.learning-space .learning-review-error button { min-height: 30px; margin-top: 5px; padding: 3px 8px; border-color: #dcc9b9; color: #874a32; font-size: .75rem; }
+.review-tasks :is(button, summary):focus-visible, .learning-review:focus-visible, .learning-review button:focus-visible { outline: 2px solid #216555; outline-offset: 2px; }
+.learning-review:focus-visible { outline-offset: -2px; }
+@media (max-width: 560px) {
+  .review-tasks { margin-top: 20px; padding-top: 17px; }
+  .review-tasks-heading h2 { font-size: 1.3rem; }
+  .review-tasks-list > li { gap: 10px; padding-block: 14px; }
+  .review-task-focus { font-size: .89rem; }
+  .review-task-context { font-size: .73rem; }
+  .review-task-open { gap: 3px; padding-inline: 7px; font-size: .74rem; }
+  .learning-review { padding-block: 7px 9px; }
+  .learning-review-heading { gap: 9px; }
+  .learning-review-focus { margin-block: 2px 5px; font-size: .83rem; }
+  .learning-review-actions { gap: 4px 9px; }
+  .learning-review-hint { font-size: .67rem; }
+}

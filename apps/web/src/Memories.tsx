@@ -156,6 +156,7 @@ export function Memories({ onUnauthorized, hasGoals, onOpenLearning }: Props) {
                       <div className="memory-confirm" role="group" aria-label="确认删除记忆" aria-describedby={`memory-text-${memory.id}`}
                         onKeyDown={event => { if (event.key === 'Escape' && !deleting) cancelRemoval() }}>
                         <p>删除后，看山将从当前进度接着讲。之前的对话仍可查看。</p>
+                        {memory.kind === 'learning' && <p>关联的复习项和自评结果会一并删除。</p>}
                         {deleteError && <p role="alert" className="memory-delete-error">删除失败。{deleteError}</p>}
                         <div className="memory-confirm-actions">
                           <button type="button" ref={cancelButton} disabled={deleting} onClick={cancelRemoval}>取消</button>

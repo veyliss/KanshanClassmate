@@ -11,6 +11,8 @@ export type KnowledgeCard = KnowledgeCardSummary & { content: string; sources: S
 export type LearningSummaryRecord = { goal_id: string; goal_title: string; step_id: string; step_title: string; xp_awarded: number; completed_at: string }
 export type LearningSummaryTask = { goal_id: string; goal_title: string; step_id: string; step_title: string; step_position: number; step_count: number }
 export type LearningSummary = { date: string; timezone: string; total_xp: number; completed_count: number; records: LearningSummaryRecord[]; next_task: LearningSummaryTask | null }
+export type ReviewStatus = 'pending' | 'needs_practice' | 'mastered'
+export type ReviewTask = { id: string; goal_id: string; goal_title: string; step_id: string; step_title: string; focus: string; status: ReviewStatus; revision: number; reviewed_at: string | null }
 
 export class APIError extends Error {
   constructor(public status: number, public code: string, message: string, public sessionRevision = getSessionRevision()) { super(message) }

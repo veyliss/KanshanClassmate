@@ -20,6 +20,8 @@ import { navigation, Sidebar, MobilePartnerButton, PartnerDialog, viewFromURL, t
 import { Growth } from './Growth'
 import { Learn } from './Learn'
 import { Memories } from './Memories'
+import { ReviewTasks } from './ReviewTasks'
+import { restoredReviewID } from './reviewTask'
 
 const pendingKey = 'kanshan.pending-goal'
 
@@ -42,6 +44,7 @@ export function App() {
   const [home, setHome] = useState<Home | null>(null)
   const [goalID, setGoalID] = useState(() => savedSelection('goalID'))
   const [stepID, setStepID] = useState(() => savedSelection('stepID'))
+  const [reviewID, setReviewID] = useState(() => restoredReviewID(history.state, viewFromURL()))
   const [title, setTitle] = useState(() => readPending()?.title || '')
   const [newGoalOpen, setNewGoalOpen] = useState(() => !!readPending())
   const [goalFocus, setGoalFocus] = useState(0)
@@ -83,6 +86,7 @@ export function App() {
     setNotice('')
     setNextStage(null)
     setPromptRequest(undefined)
+    setReviewID(null)
     setState('idle')
   }, [])
 
@@ -116,7 +120,7 @@ export function App() {
         if (key.startsWith('kanshan.draft.')) sessionStorage.removeItem(key)
       }
     } catch { /* Recovery also works when draft storage is unavailable. */ }
-    history.replaceState({ ...history.state, kanshan: { goalID: null, stepID: null } }, '')
+    history.replaceState({ ...history.state, kanshan: { goalID: null, stepID: null, reviewID: null } }, '')
     navigate('home')
     setNotice('正在重新建立本次访问…')
     setLoading(true)
@@ -126,9 +130,11 @@ export function App() {
 
   useEffect(() => {
     const restore = () => {
+      const review = restoredReviewID(history.state, viewFromURL())
       setGoalID(savedSelection('goalID'))
       setStepID(savedSelection('stepID'))
       showView(viewFromURL())
+      setReviewID(review)
     }
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
@@ -144,8 +150,8 @@ export function App() {
 
   useEffect(() => {
     if (!home) return
-    history.replaceState({ ...history.state, kanshan: { goalID: goal?.id ?? null, stepID } }, '')
-  }, [home, goal?.id, stepID, view])
+    history.replaceState({ ...history.state, kanshan: { goalID: goal?.id ?? null, stepID, reviewID: view === 'learn' ? reviewID : null } }, '')
+  }, [home, goal?.id, stepID, reviewID, view])
 
   useEffect(() => {
     if (goalInput.current && goalFocus !== handledGoalFocus.current) {
@@ -245,6 +251,7 @@ export function App() {
     setState('idle')
     setGoalID(id)
     setStepID(null)
+    setReviewID(null)
     setPromptRequest(undefined)
     setError('')
     setNotice('')
@@ -256,7 +263,7 @@ export function App() {
     navigate('learn')
   }
 
-  async function continueTo(selectedGoal: string, selectedStep: string) {
+  async function continueTo(selectedGoal: string, selectedStep: string, selectedReview?: string) {
     const request = ++continuationRequest.current
     const containsStage = (data: Home | null | undefined) => data?.goals.some(item => item.id === selectedGoal && item.steps.some(stage => stage.id === selectedStep))
     if (!containsStage(home)) {
@@ -283,6 +290,7 @@ export function App() {
     selectGoal(selectedGoal)
     setStepID(selectedStep)
     navigate('learn')
+    setReviewID(selectedReview || null)
   }
 
   function askForHelp() {
@@ -488,6 +496,7 @@ export function App() {
                 </div>
                 <h3>{goal.title}</h3><Progress goal={goal} />
               </section>}
+              {home.goals.length > 0 && <ReviewTasks onUnauthorized={recoverSession} onOpen={task => void continueTo(task.goal_id, task.step_id, task.id)} />}
               {goal && <div className="section-heading new-goal-heading">
                 <button type="button" className="disclosure" aria-expanded={newGoalOpen} aria-controls="create-goal-area"
                   onClick={() => { setNewGoalOpen(!newGoalOpen); if (!newGoalOpen) setGoalFocus(value => value + 1) }}>
@@ -511,6 +520,7 @@ export function App() {
               : <><div className="empty-intro"><Icon name="route" size={26} /><div><h2>第一条路径，从目标开始</h2><p>生成后，你可以在这里选择阶段、查看进度。</p></div></div>{goalForm}</>)}
             {view === 'learn' && (goal && step
               ? <Learn key={goal.conversation_id} onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
+                reviewID={reviewID} onExitReview={() => { navigationVersion.current += 1; setReviewID(null) }}
                 headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
                 headerActions={goalPicker} goal={goal} step={step} onState={next => { if (renderedSession === getSessionRevision()) setState(next) }} onUnauthorized={recoverSession}
                 completing={completing} onComplete={() => void completeStep()} />
