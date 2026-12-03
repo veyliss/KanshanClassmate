@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ensureSession, errorMessage, getSessionRevision, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
 import { Companion } from './Companion'
 import { Icon } from './Icon'
+import { companionDisplayState, useCompanion } from './useCompanion'
 import './pet.css'
 
 declare global {
@@ -44,6 +45,10 @@ export function DesktopPet() {
   const retryButton = useRef<HTMLButtonElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
   const desktop = window.kanshanDesktop
+  const recoverSession = useCallback(async (cause: unknown) => { await restoreSession(cause) }, [])
+  const companion = useCompanion({ active: true, greetingEligible: true, onUnauthorized: recoverSession })
+  const { settings, greeting } = companion
+  const displayState = companionDisplayState(state, settings)
 
   useEffect(() => {
     document.documentElement.classList.add('pet-window')
@@ -98,13 +103,11 @@ export function DesktopPet() {
 
   const goal = home?.goals.find(item => item.id === home.current_goal_id)
   const step = goal?.steps.find(item => item.id === home?.current_step_id)
-
-
   const title = error ? '学习进度暂不可用' : goal?.title || (home ? '还没有学习目标' : '正在读取学习进度…')
   const description = error || (goal ? step?.title || '所有阶段已完成' : '打开学习空间，开始今天的学习。')
 
   return (
-    <main className={expanded ? 'desk-pet is-open' : 'desk-pet'} onKeyDown={event => {
+    <main className={expanded ? 'desk-pet is-open' : 'desk-pet'} data-state={displayState} onKeyDown={event => {
       if (expanded && event.key === 'Escape') {
         event.preventDefault()
         resizePanel(false)
@@ -112,7 +115,7 @@ export function DesktopPet() {
       }
     }}>
       <div className="pet-figure">
-        <Companion state={state} />
+        <Companion state={displayState} caption={greeting && !expanded ? greeting.goal_id ? '回来啦，接着学吧。' : '欢迎回来。' : undefined} />
         <button type="button" className="pet-toggle" ref={toggleButton}
           aria-label={expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
           aria-controls={expanded ? 'pet-panel' : undefined} onClick={() => resizePanel(!expanded)} />
@@ -125,6 +128,13 @@ export function DesktopPet() {
             <strong title={title}>{title}</strong>
             <span className="pet-description" title={description}>{description}</span>
           </div>
+          {greeting && <div className="pet-greeting" role="region" aria-label="在线问候">
+            <p role="status">{greeting.message}</p>
+            <button type="button" aria-label="关闭这条问候" onClick={() => {
+              companion.dismiss()
+              openButton.current?.focus({ preventScroll: true })
+            }}>×</button>
+          </div>}
           {error && (
             <button className="pet-retry" type="button" ref={retryButton} aria-disabled={refreshing}
               onClick={() => { if (!refreshing) setRetry(previous => previous + 1) }}>
@@ -136,6 +146,25 @@ export function DesktopPet() {
               <Icon name="book" size={16} />打开学习空间
             </button>
             {goal && <button type="button" onClick={() => open(true)}><Icon name="chat" size={15} />快速提问</button>}
+          </div>
+          <div className="pet-settings" role="group" aria-label="陪伴设置" aria-busy={companion.loading || companion.saving}>
+            {settings && <>
+              <div className="pet-toggles">
+                <label><input type="checkbox" checked={settings.greetings_enabled} disabled={companion.saving}
+                  onChange={event => void companion.update({ greetings_enabled: event.target.checked })} />在线问候</label>
+                <label><input type="checkbox" checked={settings.do_not_disturb} disabled={companion.saving}
+                  onChange={event => void companion.update({ do_not_disturb: event.target.checked })} />免打扰</label>
+              </div>
+              <button className="pet-rest" type="button" disabled={companion.saving || state === 'thinking'}
+                onClick={() => void companion.update({ resting: !settings.resting })}>
+                {settings.resting ? '我休息好了' : '歇一会儿'}
+              </button>
+            </>}
+            {companion.loading && <p role="status">正在读取陪伴设置…</p>}
+            {companion.error && <>
+              <p role="status">{companion.error}</p>
+              <button type="button" className="pet-retry" onClick={() => companion.refresh()}>重新读取陪伴设置</button>
+            </>}
           </div>
           {desktop && <button type="button" className="pet-close" onClick={() => desktop.closePet()}>关闭桌宠</button>}
         </section>

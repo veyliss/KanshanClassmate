@@ -68,9 +68,9 @@ export function CompanionImage({ state }: { state: CompanionState }) {
   </span>
 }
 
-export function Companion({ state }: { state: CompanionState }) {
+export function Companion({ state, caption }: { state: CompanionState; caption?: string }) {
   return <div className="companion">
     <CompanionImage state={state} />
-    <p role="status">{labels[state]}</p>
+    <p role="status">{caption ?? labels[state]}</p>
   </div>
 }

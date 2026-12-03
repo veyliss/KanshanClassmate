@@ -22,6 +22,9 @@ import { Learn } from './Learn'
 import { Memories } from './Memories'
 import { ReviewTasks } from './ReviewTasks'
 import { restoredReviewID } from './reviewTask'
+import { companionDisplayState, useCompanion, type CompanionSettings } from './useCompanion'
+import { CompanionGreeting } from './CompanionGreeting'
+import { CompanionPreferences } from './CompanionPreferences'
 
 const pendingKey = 'kanshan.pending-goal'
 
@@ -65,6 +68,7 @@ export function App() {
   const goalInput = useRef<HTMLTextAreaElement>(null)
   const workspace = useRef<HTMLElement>(null)
   const previousView = useRef(view)
+  const focusSettings = useRef(false)
   const handledGoalFocus = useRef(0)
   const initialization = useRef(0)
   const homeRequest = useRef(0)
@@ -142,7 +146,10 @@ export function App() {
 
   useEffect(() => {
     if (previousView.current !== view) {
-      workspace.current?.focus({ preventScroll: true })
+      const heading = view === 'settings' && focusSettings.current ? document.getElementById('companion-settings-title') : null
+      const destination = heading ?? workspace.current
+      focusSettings.current = false
+      destination?.focus({ preventScroll: true })
       previousView.current = view
     }
     window.scrollTo(0, 0)
@@ -209,6 +216,25 @@ export function App() {
     sessionRecovery.current = recovery
     try { await recovery } finally { if (sessionRecovery.current === recovery) sessionRecovery.current = null }
   }, [loadHome])
+
+  const companion = useCompanion({
+    active: !!home,
+    greetingEligible: view === 'home' && !loading && !!home && !error && !syncError && !creating && !completing && !partnerOpen,
+    onUnauthorized: recoverSession,
+  })
+  const displayState = companionDisplayState(state, companion.settings)
+
+  useEffect(() => {
+    if (companion.settings && !companion.settings.resting) setState(previous => previous === 'sleepy' ? 'idle' : previous)
+  }, [companion.settings?.resting])
+
+  async function updateCompanion(patch: Partial<CompanionSettings>) {
+    const session = getSessionRevision()
+    const result = await companion.update(patch)
+    if (!mounted.current || session !== getSessionRevision()) return null
+    if (result && patch.resting === false && !result.resting) setState(previous => previous === 'sleepy' ? 'idle' : previous)
+    return result
+  }
 
   const initialize = useCallback(async () => {
     const request = ++initialization.current
@@ -303,17 +329,26 @@ export function App() {
     })
   }
 
-  function takeBreak() {
+  async function takeBreak() {
+    if (!companion.settings || companion.saving) return
     navigationVersion.current += 1
-    if (state === 'sleepy') {
-      setState('idle')
-      setNotice('')
-      setFocusVersion(previous => previous + 1)
+    const version = navigationVersion.current, session = getSessionRevision()
+    const resting = displayState !== 'sleepy'
+    setNotice('正在保存陪伴设置…')
+    setNextStage(null)
+    const result = await updateCompanion({ resting })
+    if (!mounted.current || version !== navigationVersion.current || session !== getSessionRevision()) return
+    setNotice(result ? result.resting ? '歇一会儿吧，准备好时再恢复陪伴。' : '休息结束，可以继续学习。' : '休息设置未保存，请重试。')
+    if (result && !result.resting) setFocusVersion(previous => previous + 1)
+  }
+
+  function openCompanionSettings() {
+    if (view === 'settings') {
+      document.getElementById('companion-settings-title')?.focus()
       return
     }
-    setState('sleepy')
-    setNotice('歇一会儿吧。已经保存的对话和学习进度，回来都在。')
-    setNextStage(null)
+    focusSettings.current = true
+    navigate('settings')
   }
 
   function dismissNotice() {
@@ -462,7 +497,7 @@ export function App() {
   return (
     <div className={'app-shell' + (isLearning ? ' is-learning' : '')} data-view={view}>
       <a className="skip-link" href="#workspace">跳到学习内容</a>
-      <Sidebar view={view} navigate={navigate} state={state} openPartner={() => setPartnerOpen(true)} />
+      <Sidebar view={view} navigate={navigate} state={displayState} openPartner={() => setPartnerOpen(true)} />
       <main ref={workspace} className="main-content" id="workspace" tabIndex={-1}>
         {!isLearning && <header className="page-heading">
           <h1>{navigation.find(item => item.id === view)?.name}</h1>
@@ -488,6 +523,10 @@ export function App() {
           : !home ? <section className="empty"><Icon name="book" size={30} /><h2>暂时没有连上学习空间</h2><p>重新连接后，可以继续上次的学习。</p></section>
           : <div className="view-content" key={view}>
             {view === 'home' && <div className="home-view">
+              {companion.greeting && <CompanionGreeting greeting={companion.greeting} onDismiss={() => {
+                companion.dismiss()
+                requestAnimationFrame(() => workspace.current?.focus({ preventScroll: true }))
+              }} onSettings={openCompanionSettings} onContinue={continueTo} />}
               <Cover goal={goal} onLearn={beginLearning} />
               {goal && <section className="home-path">
                 <div className="section-heading">
@@ -523,17 +562,21 @@ export function App() {
                 reviewID={reviewID} onExitReview={() => { navigationVersion.current += 1; setReviewID(null) }}
                 headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
                 headerActions={goalPicker} goal={goal} step={step} onState={next => { if (renderedSession === getSessionRevision()) setState(next) }} onUnauthorized={recoverSession}
-                completing={completing} onComplete={() => void completeStep()} />
+                completing={completing} onComplete={() => void completeStep()}
+                onRestCommitted={() => { if (renderedSession === getSessionRevision()) companion.refresh(true) }} />
               : <section className="empty"><Icon name="book" size={31} /><h2>开启第一段学习对话</h2>
                 <p>先定一个目标，再跟看山一起开始第一阶段。</p>
                 <button className="primary" onClick={newGoal}>创建学习目标<Icon name="arrowRight" size={16} /></button></section>)}
             {view === 'growth' && <Growth home={home} onContinue={continueTo} onCreateGoal={newGoal} onUnauthorized={recoverSession} />}
-            {view === 'settings' && <Memories onUnauthorized={recoverSession} hasGoals={home.goals.length > 0}
-              onOpenLearning={goal ? () => beginLearning() : newGoal} />}
+            {view === 'settings' && <>
+              <CompanionPreferences settings={companion.settings} loading={companion.loading} saving={companion.saving} error={companion.error}
+                onUpdate={updateCompanion} onRefresh={() => companion.refresh()} />
+              <Memories onUnauthorized={recoverSession} hasGoals={home.goals.length > 0} onOpenLearning={goal ? () => beginLearning() : newGoal} />
+            </>}
           </div>}
       </main>
-      {partnerOpen && <PartnerDialog state={state} hasGoal={!!goal && !!step} busy={creating || state === 'thinking'}
-        onClose={() => setPartnerOpen(false)} onHelp={askForHelp} onRest={takeBreak} />}
+      {partnerOpen && <PartnerDialog state={displayState} hasGoal={!!goal && !!step} busy={creating || state === 'thinking'} restBusy={companion.saving || !companion.settings}
+        onClose={() => setPartnerOpen(false)} onHelp={askForHelp} onRest={() => void takeBreak()} onSettings={openCompanionSettings} />}
     </div>
   )
 }

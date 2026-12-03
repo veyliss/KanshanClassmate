@@ -61,13 +61,15 @@ export function MobilePartnerButton({ openPartner }: { openPartner: () => void }
     aria-haspopup="dialog" onClick={openPartner}><img src={portrait} alt="" /></button>
 }
 
-export function PartnerDialog({ state, hasGoal, busy, onClose, onHelp, onRest }: {
+export function PartnerDialog({ state, hasGoal, busy, restBusy = false, onClose, onHelp, onRest, onSettings }: {
   state: CompanionState
   hasGoal: boolean
   busy: boolean
+  restBusy?: boolean
   onClose: () => void
   onHelp: () => void
   onRest: () => void
+  onSettings: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -99,8 +101,9 @@ export function PartnerDialog({ state, hasGoal, busy, onClose, onHelp, onRest }:
       <Companion state={state} />
       {hasGoal ? <div className="partner-actions">
         <button className="primary" disabled={busy} onClick={() => dismiss(onHelp)}><Icon name="chat" size={17} />我有点卡住了</button>
-        <button disabled={busy} onClick={() => dismiss(onRest)}><Icon name="cup" size={17} />{state === 'sleepy' ? '我休息好了' : '先歇一会儿'}</button>
+        <button disabled={busy || restBusy} onClick={() => dismiss(onRest)}><Icon name="cup" size={17} />{state === 'sleepy' ? '我休息好了' : '先歇一会儿'}</button>
       </div> : <p className="partner-instruction">先在「今日学习」写下目标，我就能陪你从第一步学起。</p>}
+      <button type="button" className="partner-settings" onClick={() => dismiss(onSettings)}>陪伴设置</button>
     </section>
   </dialog>
 }

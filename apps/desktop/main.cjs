@@ -62,7 +62,7 @@ async function load(window, url) {
 function petBounds(expanded, current) {
   const area = current ? screen.getDisplayMatching(current).workArea : screen.getPrimaryDisplay().workArea
   const width = Math.min(expanded ? 304 : 156, area.width)
-  const height = Math.min(expanded ? 364 : 170, area.height)
+  const height = Math.min(expanded ? 452 : 170, area.height)
   const right = current ? current.x + current.width : area.x + area.width - 24
   const bottom = current ? current.y + current.height : area.y + area.height - 24
   return {

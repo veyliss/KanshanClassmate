@@ -48,6 +48,15 @@ html.pet-window, .pet-window body, .pet-window #root {
 }
 .pet-task strong { margin-top: 5px; font: 650 16px/1.45 "PingFang SC", "Microsoft YaHei", sans-serif; }
 .pet-task .pet-description { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.pet-greeting {
+  position: relative; margin-top: 9px; padding: 7px 31px 7px 9px; border-radius: 8px;
+  background: #eaf2e7; color: var(--ink);
+}
+.pet-greeting p, .pet-settings p { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.desk-pet .pet-greeting button {
+  position: absolute; top: 4px; right: 4px; width: 23px; height: 23px; padding: 0; border: 0;
+  border-radius: 5px; background: transparent; color: var(--muted); font-size: 16px; line-height: 1;
+}
 .pet-actions { display: flex; gap: 7px; margin-top: 12px; }
 .desk-pet .pet-actions button {
   display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-height: 37px; padding: 5px 7px;
@@ -57,6 +66,18 @@ html.pet-window, .pet-window body, .pet-window #root {
 .desk-pet .pet-actions button:hover:enabled { background: #e7efe3; }
 .desk-pet .pet-actions .pet-open { flex-grow: 1.25; background: var(--accent); color: white; border-color: var(--accent); }
 .desk-pet .pet-actions .pet-open:hover:enabled { background: #194e40; }
+.pet-settings {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 11px; padding-top: 9px;
+  border-top: 1px solid #d2ddce;
+}
+.pet-toggles, .pet-toggles label { display: flex; align-items: center; gap: 6px; }
+.pet-toggles { flex-wrap: wrap; gap: 6px 10px; color: var(--ink); font-size: 11px; }
+.pet-toggles input { margin: 0; accent-color: var(--accent); }
+.desk-pet .pet-rest {
+  min-height: 27px; padding: 3px 7px; border: 1px solid #c8d5c5; border-radius: 7px; background: #f7f9f3;
+  color: var(--ink); font-size: 11px;
+}
+.pet-settings p { flex-basis: 100%; color: var(--muted); }
 .desk-pet .pet-close, .desk-pet .pet-retry { padding: 3px 5px; min-height: 25px; border: 0; border-radius: 5px; background: transparent; font-size: 11px; }
 .desk-pet .pet-close { position: absolute; top: 10px; right: 10px; color: var(--muted); }
 .desk-pet .pet-retry { margin-top: 3px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }

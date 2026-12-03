@@ -72,7 +72,14 @@ export function subscribeSessionReset(listener: (revision: number) => void) {
 }
 
 function requestSession() {
-  const request = api<Session>('/session', { method: 'POST' })
+  const revision = getSessionRevision()
+  const establish = () => {
+    if (revision !== getSessionRevision()) throw new SessionChangedError()
+    return api<Session>('/session', { method: 'POST' })
+  }
+  // Let the first window set the shared cookie before another window establishes a session.
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+  const request = locks ? Promise.resolve(locks.request('kanshan-session', establish)) : establish()
   sessionRequest = request
   void request.catch(() => { if (sessionRequest === request) sessionRequest = undefined })
   return request

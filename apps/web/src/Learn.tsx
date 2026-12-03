@@ -11,7 +11,7 @@ import { LearningReview } from './LearningReview'
 import { draftWithReviewQuestion } from './reviewTask'
 import './learn.css'
 
-type Props = { onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string }; reviewID?: string | null; onExitReview: () => void }
+type Props = { onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string }; reviewID?: string | null; onExitReview: () => void; onRestCommitted: () => void }
 const states = new Set<CompanionState>(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 // Models sometimes include the ordinal in a generated title. The stage track supplies it here.
 function stageTitle(title: string) {
@@ -22,7 +22,7 @@ function readDraft(key: string) {
   try { return sessionStorage.getItem(key) || '' } catch { return '' }
 }
 
-export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview }: Props) {
+export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview, onRestCommitted }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const [messages, setMessages] = useState<Message[]>([])
   const draftKey = `kanshan.draft.${goal.conversation_id}.${step.id}`
@@ -192,6 +192,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
           updateAssistant(() => final)
           if (final.companion_state && states.has(final.companion_state)) onState(final.companion_state)
           else onState('idle')
+          if (final.companion_state === 'sleepy') onRestCommitted()
         }
       })
     } catch (cause) {
@@ -210,10 +211,16 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
       const timeout = setTimeout(() => recovery.abort(), 4000)
       try {
         const saved = await api<Message[]>(path, { signal: recovery.signal })
-        if (active.current && stream.current === controller && historyRecovery.current === recovery && !recovery.signal.aborted) setMessages(previous => {
-          const persisted = new Set(saved.map(item => item.request_id))
-          return [...saved, ...previous.filter(item => !persisted.has(item.request_id))]
-        })
+        if (active.current && stream.current === controller && historyRecovery.current === recovery && !recovery.signal.aborted) {
+          setMessages(previous => {
+            const persisted = new Set(saved.map(item => item.request_id))
+            return [...saved, ...previous.filter(item => !persisted.has(item.request_id))]
+          })
+          if (saved.some(item => item.request_id === requestID && item.role === 'assistant' && item.status === 'completed' && item.companion_state === 'sleepy')) {
+            onState('sleepy')
+            onRestCommitted()
+          }
+        }
       } catch { /* Keep the visible draft until the next history refresh. */ }
       finally {
         clearTimeout(timeout)

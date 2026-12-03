@@ -3,13 +3,13 @@ import test from 'node:test'
 import fs from 'node:fs'
 import ts from 'typescript'
 
-function loadAPI() {
+function loadAPI(navigator = globalThis.navigator) {
   const source = fs.readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8')
   const compiled = ts.transpileModule(source, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
   } }).outputText
   const module = { exports: {} }
-  new Function('exports', compiled)(module.exports)
+  new Function('exports', 'navigator', compiled)(module.exports, navigator)
   return module.exports
 }
 
@@ -20,6 +20,33 @@ function deferred() {
 }
 
 const session = () => Response.json({ user_id: 'fixture-user' })
+
+test('windows wait for the shared cookie before establishing a fresh session', async t => {
+  const previous = globalThis.fetch, first = deferred(), firstPost = deferred()
+  t.after(() => { globalThis.fetch = previous })
+  let queue = Promise.resolve(), posts = 0, identity = ''
+  const navigator = { locks: { request(name, callback) {
+    assert.equal(name, 'kanshan-session')
+    const request = queue.then(callback)
+    queue = request.catch(() => {})
+    return request
+  } } }
+  globalThis.fetch = async () => {
+    if (++posts === 1) {
+      firstPost.resolve()
+      await first.promise
+      identity = 'first-visitor'
+    }
+    return Response.json({ user_id: identity || 'duplicate-visitor' })
+  }
+  const a = loadAPI(navigator).ensureSession(), b = loadAPI(navigator).ensureSession()
+  await firstPost.promise
+  const postsBeforeCookie = posts
+  first.resolve()
+  const sessions = await Promise.all([a, b])
+  assert.equal(postsBeforeCookie, 1)
+  assert.deepEqual(sessions.map(session => session.user_id), ['first-visitor', 'first-visitor'])
+})
 
 test('concurrent and late 401 responses share one replacement session', async t => {
   const previous = globalThis.fetch, next = deferred()
