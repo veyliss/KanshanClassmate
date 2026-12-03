@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, errorMessage, getSessionRevision, readSessionResource, restoreSession, subscribeSessionReset } from './api'
+import { api, APIError, errorMessage, getSessionRevision, readSessionResource, restoreSession, subscribeSessionReset } from './api'
 import type { KnowledgeCard, KnowledgeCardSummary } from './api'
 import { Icon } from './Icon'
 import { Markdown } from './Markdown'
@@ -65,6 +65,14 @@ export function PetQuickReview({ openWorkspace }: { openWorkspace: () => void })
       if (current()) setAnswer(card)
     }).catch(async cause => {
       if (!current()) return
+      if (cause instanceof APIError && cause.status === 404) {
+        setDeck(null)
+        setRound(null)
+        setFlipped(false)
+        setAnswer(null)
+        setAttempt(value => value + 1)
+        return
+      }
       // A renewed session gets a fresh deck. Never fetch the previous session's selected card again.
       try { await restoreSession(cause) } catch (failure) { if (current()) setAnswerError(errorMessage(failure)) }
     })
