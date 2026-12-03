@@ -187,6 +187,7 @@ func registerLearning(router *gin.Engine, api *learningAPI) *gin.RouterGroup {
 	group.POST("/session", api.ensureSession)
 	auth := group.Group("", api.authenticate)
 	auth.GET("/home", api.home)
+	auth.GET("/learning-summary", api.dailySummary)
 	auth.POST("/goals", api.createGoal)
 	auth.PUT("/goals/:goal_id/steps/:step_id/completion", api.completion)
 	auth.GET("/memories", api.memories)

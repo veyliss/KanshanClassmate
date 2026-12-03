@@ -222,6 +222,37 @@ paths:
               schema: {$ref: '#/components/schemas/Completion'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /learning-summary:
+    get:
+      operationId: getDailyLearningSummary
+      summary: 查看指定日期的学习总结和当前下一步任务
+      description: |
+        date 和 timezone 均需传入一次。按指定时区的自然日汇总该用户的全部阶段完成记录和 XP，记录按完成时间倒序。
+        日期范围为 0001-01-01 至 9999-12-31，接受未来日期。没有记录时返回 200、零计数和空 records 数组。
+        timezone 接受 UTC、IANA 时区名及其别名，不接受 Local、空值或数字偏移。
+        next_task 独立于查询日期，从最近创建且仍有未完成阶段的 active 目标中选择首个未完成阶段。没有可继续任务时为 null。
+      parameters:
+        - name: date
+          in: query
+          required: true
+          description: 指定时区中的公历日期，必须使用四位年份和两位月份、日期。
+          schema: {$ref: '#/components/schemas/DailySummaryDate'}
+          example: '2026-12-03'
+        - name: timezone
+          in: query
+          required: true
+          description: IANA 时区名或别名，服务端自带时区规则，不依赖客户端或系统的本地时区。
+          schema: {type: string, minLength: 1}
+          example: Asia/Shanghai
+      responses:
+        '200':
+          description: 所选自然日的学习成果和当前可继续的任务
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DailySummary'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/StorageError'}
   /knowledge-cards:
     get:
       operationId: getKnowledgeCards
@@ -407,6 +438,48 @@ components:
           properties:
             content: {type: string, minLength: 1, description: 原回答的完整正文。}
             sources: {type: array, items: {$ref: '#/components/schemas/Source'}, description: 原回答保存的来源，无来源时返回空数组。}
+    DailySummaryDate:
+      type: string
+      format: date
+      pattern: '^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      description: 0001 至 9999 年间有效的 YYYY-MM-DD 公历日期。
+    DailySummary:
+      type: object
+      required: [date, timezone, total_xp, completed_count, records, next_task]
+      properties:
+        date: {$ref: '#/components/schemas/DailySummaryDate'}
+        timezone: {type: string, description: 本次查询使用的时区名，保留传入的 IANA 别名。}
+        total_xp: {type: integer, minimum: 0, description: 该自然日全部完成记录的 XP 总和。}
+        completed_count: {type: integer, minimum: 0, description: 该自然日完成的阶段数，与 records 的长度一致。}
+        records:
+          type: array
+          description: 该用户在所选自然日的全部完成记录，按完成时间倒序，不受首页最近记录条数限制。
+          items: {$ref: '#/components/schemas/DailySummaryRecord'}
+        next_task:
+          description: 查询时当前可继续的学习阶段，与所选总结日期无关。
+          oneOf:
+            - {$ref: '#/components/schemas/DailySummaryTask'}
+            - {type: 'null'}
+    DailySummaryRecord:
+      type: object
+      required: [goal_id, goal_title, step_id, step_title, xp_awarded, completed_at]
+      properties:
+        goal_id: {$ref: '#/components/schemas/Id'}
+        goal_title: {type: string}
+        step_id: {$ref: '#/components/schemas/Id'}
+        step_title: {type: string}
+        xp_awarded: {type: integer, minimum: 0}
+        completed_at: {type: string, format: date-time, description: 阶段完成时间，使用 UTC ISO 8601 格式。}
+    DailySummaryTask:
+      type: object
+      required: [goal_id, goal_title, step_id, step_title, step_position, step_count]
+      properties:
+        goal_id: {$ref: '#/components/schemas/Id'}
+        goal_title: {type: string}
+        step_id: {$ref: '#/components/schemas/Id'}
+        step_title: {type: string}
+        step_position: {type: integer, minimum: 1, description: 该阶段在目标内的顺序，从 1 开始。}
+        step_count: {type: integer, minimum: 1, description: 目标内的阶段总数。}
     Completion:
       type: object
       required: [goal_id, step_id, xp_awarded, completed_at]
