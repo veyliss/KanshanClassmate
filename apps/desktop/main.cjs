@@ -1,6 +1,6 @@
 const path = require('node:path')
 const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron')
-const { leg, walkAlongEdge, walkPosition } = require('./pet-walk.cjs')
+const { fitPetIntoWorkArea, leg, walkAlongEdge, walkPosition } = require('./pet-walk.cjs')
 
 function workspaceOrigin() {
   const url = new URL(process.env.DESKTOP_WEB_URL || 'http://127.0.0.1:5173')
@@ -16,12 +16,15 @@ let pet
 let petPanel
 let petLayout
 let panelRevision = 0
+let panelOffset
+let panelInteractive = false
 let petMoveTimer
 let petWalk
 let workspace
 let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 const petPanelName = 'kanshan-pet-panel'
+const petCalloutName = 'kanshan-pet-callout'
 
 function allowSource(value) {
   if (!URL.canParse(value)) return false
@@ -47,7 +50,7 @@ function makeWindow(options) {
   window.webContents.on('will-frame-navigate', preventNavigation)
   window.webContents.on('will-redirect', preventNavigation)
   window.webContents.setWindowOpenHandler(({url, frameName}) => {
-    if (window === pet && !petPanel && url === 'about:blank' && frameName === petPanelName) {
+    if (window === pet && !petPanel && url === 'about:blank' && (frameName === petPanelName || frameName === petCalloutName)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -100,7 +103,7 @@ function calloutBounds(figure, area, expanded) {
 
   // Pick the placement using the full panel so the bubble and panel appear on the same side.
   if (spaceBeside < panelWidth && spaceAbove / panelHeight > spaceBeside / panelWidth) {
-    const width = Math.min(panelWidth, right - left)
+    const width = Math.min(targetWidth, right - left)
     const height = Math.min(targetHeight, spaceAbove)
     const x = clamp(figure.x + Math.round((figure.width - width) / 2), left, right - width)
     return { placement: 'above', alignBottom: true, callout: { x, y: aboveFigure - height, width, height } }
@@ -126,41 +129,80 @@ function setBoundsIfChanged(window, bounds) {
   }
 }
 
-function arrangePet(expanded) {
-  clearTimeout(petMoveTimer)
-  const current = pet.getBounds()
-  // Read the figure's screen position from the current window, including any drag since the last layout.
-  const figure = { ...petLayout.figure, x: current.x + petLayout.figure.x, y: current.y + petLayout.figure.y }
+function cover(first, second, padding = 0) {
+  const x = Math.min(first.x, second.x) - padding
+  const y = Math.min(first.y, second.y) - padding
+  return {
+    x, y,
+    width: Math.max(first.x + first.width, second.x + second.width) - x + padding,
+    height: Math.max(first.y + first.height, second.y + second.height) - y + padding,
+  }
+}
+
+function relativeTo(rect, origin) {
+  return { ...rect, x: rect.x - origin.x, y: rect.y - origin.y }
+}
+
+function figureOnScreen() {
+  const { x, y } = pet.getBounds()
+  const figure = petLayout.figure
+  return { ...figure, x: x + figure.x, y: y + figure.y }
+}
+
+function followPetPanel() {
+  if (!petPanel || !panelOffset) return
+  const { x, y } = pet.getBounds()
+  const bounds = petPanel.getBounds()
+  if (bounds.x !== x + panelOffset.x || bounds.y !== y + panelOffset.y) {
+    petPanel.setPosition(x + panelOffset.x, y + panelOffset.y)
+  }
+}
+
+function arrangePet(expanded, fitToScreen = false) {
+  let figure = figureOnScreen()
   const area = screen.getDisplayMatching(figure).workArea
-  const { placement, alignBottom, callout } = calloutBounds(figure, area, expanded && !petPanel)
-  const x = Math.min(figure.x, callout.x)
-  const y = Math.min(figure.y, callout.y)
-  const width = Math.max(figure.x + figure.width, callout.x + callout.width) - x
-  const height = Math.max(figure.y + figure.height, callout.y + callout.height) - y
-  setBoundsIfChanged(pet, { x, y, width, height })
+  const detachedCallout = petLayout.detachedCallout
+  if (detachedCallout) figure.height = Math.min(136, area.height)
+  if (fitToScreen) figure = fitPetIntoWorkArea(figure, area)
+
+  const compact = calloutBounds(figure, area, false)
+  const panel = calloutBounds(figure, area, true)
+  const { placement, alignBottom, callout } = expanded && (detachedCallout || !petPanel) ? panel : compact
+  setBoundsIfChanged(pet, detachedCallout ? figure : cover(figure, callout))
+  const bounds = pet.getBounds()
+  let calloutOrigin = bounds
 
   if (petPanel) {
-    setBoundsIfChanged(petPanel, calloutBounds(figure, area, true).callout)
-    if (!expanded && petPanel.isVisible()) {
+    // Both callout states fit in the same window; changing modes leaves both window frames in place.
+    const panelBounds = detachedCallout ? cover(compact.callout, panel.callout, 5) : panel.callout
+    setBoundsIfChanged(petPanel, panelBounds)
+    const actualPanelBounds = petPanel.getBounds()
+    panelOffset = relativeTo(actualPanelBounds, bounds)
+    if (detachedCallout) calloutOrigin = actualPanelBounds
+    if (!expanded && panelInteractive) {
       const returnFocus = petPanel.isFocused()
-      petPanel.hide()
+      panelInteractive = false
+      if (detachedCallout) petPanel.setIgnoreMouseEvents(true)
+      else petPanel.hide()
       if (returnFocus) pet.focus()
     }
   }
 
-  const bounds = pet.getBounds()
-  const inWindow = rect => ({ ...rect, x: rect.x - bounds.x, y: rect.y - bounds.y })
   petLayout = {
-    expanded, placement, alignBottom, figure: inWindow(figure), callout: inWindow(callout),
+    expanded, placement, alignBottom, detachedCallout,
+    figure: detachedCallout ? { ...figure, x: 0, y: 0 } : relativeTo(figure, bounds),
+    callout: relativeTo(callout, calloutOrigin),
     width: bounds.width, height: bounds.height,
-    panelRevision: expanded && petPanel ? ++panelRevision : undefined,
+    panelRevision: petPanel && (expanded || detachedCallout) ? ++panelRevision : undefined,
   }
   pet.webContents.send('pet:layout', petLayout)
 }
 
 function registerPetPanel(window, { frameName, url }) {
-  if (frameName !== petPanelName || url !== 'about:blank') return
+  if ((frameName !== petPanelName && frameName !== petCalloutName) || url !== 'about:blank') return
   petPanel = window
+  petLayout.detachedCallout = frameName === petCalloutName
+  if (petLayout.detachedCallout) window.setIgnoreMouseEvents(true)
   const denyNavigation = event => event.preventDefault()
   window.webContents.on('will-frame-navigate', denyNavigation)
   window.webContents.on('will-redirect', denyNavigation)
@@ -168,13 +210,17 @@ function registerPetPanel(window, { frameName, url }) {
   window.on('closed', () => {
     if (petPanel !== window) return
     petPanel = undefined
-    if (pet && !pet.isDestroyed() && petLayout.expanded) arrangePet(false)
+    panelOffset = undefined
+    panelInteractive = false
+    if (pet && !pet.isDestroyed()) arrangePet(false)
   })
 }
 
 function destroyPetPanel() {
   const window = petPanel
   petPanel = undefined
+  panelOffset = undefined
+  panelInteractive = false
   if (window && !window.isDestroyed()) window.destroy()
 }
 
@@ -182,7 +228,7 @@ function finishPetWalk(notify = true) {
   if (!petWalk) return
   const { start, timer, window } = petWalk
   clearInterval(timer)
-  if (!window.isDestroyed()) window.setPosition(start.x, start.y)
+  if (!window.isDestroyed()) movePetFigure(start)
   petWalk = undefined
   if (notify && !window.isDestroyed()) {
     arrangePet(false)
@@ -190,47 +236,55 @@ function finishPetWalk(notify = true) {
   }
 }
 
+function movePetFigure(point) {
+  const current = figureOnScreen()
+  if (current.x === point.x && current.y === point.y) return
+  pet.setPosition(point.x - petLayout.figure.x, point.y - petLayout.figure.y)
+  followPetPanel()
+}
+
+function setWalkPhase(walk, phase) {
+  if (walk.phase === phase) return
+  walk.phase = phase
+  walk.window.webContents.send('pet:walking', phase)
+}
+
 function startPetWalk() {
   if (petWalk) return
-  arrangePet(false)
-  const start = pet.getBounds()
-  const figure = { ...petLayout.figure, x: start.x + petLayout.figure.x, y: start.y + petLayout.figure.y }
+  clearTimeout(petMoveTimer)
+  arrangePet(false, true)
+  const figure = figureOnScreen()
   const display = screen.getDisplayMatching(figure)
+  const start = fitPetIntoWorkArea(figure, display.workArea)
   const walk = {
     window: pet, start, displayID: display.id, legs: walkAlongEdge(start, display.workArea), startedAt: performance.now(),
-    returning: false, phase: 'walking',
   }
   petWalk = walk
-  pet.webContents.send('pet:walking', walk.phase)
+  setWalkPhase(walk, 'walking')
   walk.timer = setInterval(() => {
     const position = walkPosition(walk.legs, performance.now() - walk.startedAt)
     if (position.done) {
       finishPetWalk()
       return
     }
-    walk.window.setPosition(position.x, position.y)
-    const phase = position.looking ? 'looking' : 'walking'
-    if (walk.phase !== phase) {
-      walk.phase = phase
-      walk.window.webContents.send('pet:walking', phase)
-    }
+    movePetFigure(position)
+    setWalkPhase(walk, position.phase)
   }, 32)
 }
 
 function returnFromWalk() {
-  if (!petWalk || petWalk.returning) return
-  petWalk.returning = true
-  petWalk.legs = [leg(pet.getBounds(), petWalk.start)]
+  if (!petWalk || petWalk.phase === 'returning') return
+  petWalk.legs = [leg(figureOnScreen(), petWalk.start, 'returning')]
   petWalk.startedAt = performance.now()
+  setWalkPhase(petWalk, 'returning')
 }
 
 function finishWalkAfterDisplayChange(display) {
   if (petWalk?.displayID !== display.id) return
   const { start, window } = petWalk
   if (!window.isDestroyed()) {
-    const area = screen.getDisplayMatching(window.getBounds()).workArea
-    start.x = clamp(start.x, area.x, Math.max(area.x, area.x + area.width - start.width))
-    start.y = clamp(start.y, area.y, Math.max(area.y, area.y + area.height - start.height))
+    const area = screen.getDisplayMatching(figureOnScreen()).workArea
+    petWalk.start = fitPetIntoWorkArea(start, area)
   }
   finishPetWalk()
 }
@@ -256,11 +310,20 @@ function openPet() {
       destroyPetPanel()
     }
   })
+  pet.webContents.on('before-input-event', (event, input) => {
+    if (petWalk && input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault()
+      returnFromWalk()
+    }
+  })
   pet.on('move', () => {
+    followPetPanel()
     if (petWalk) return
     clearTimeout(petMoveTimer)
     // Let the native drag finish before repositioning the bubble or panel.
-    petMoveTimer = setTimeout(() => arrangePet(petLayout.expanded), 180)
+    petMoveTimer = setTimeout(() => {
+      if (!petWalk) arrangePet(petLayout.expanded, true)
+    }, 180)
   })
   pet.on('closed', () => {
     clearTimeout(petMoveTimer)
@@ -319,9 +382,13 @@ app.whenReady().then(() => {
     else returnFromWalk()
   })
   ipcMain.on('pet:show-panel', (event, revision) => {
-    if (fromWindow(event, pet) && petPanel && petLayout.expanded && petLayout.panelRevision === revision && !petPanel.isVisible()) {
-      petPanel.show()
-    }
+    if (!fromWindow(event, pet) || !petPanel || typeof revision !== 'number' || petLayout.panelRevision !== revision) return
+    if (petLayout.expanded && !panelInteractive) {
+      panelInteractive = true
+      if (petLayout.detachedCallout) petPanel.setIgnoreMouseEvents(false)
+      if (petPanel.isVisible()) petPanel.focus()
+      else petPanel.show()
+    } else if (petLayout.detachedCallout && !petPanel.isVisible()) petPanel.showInactive()
   })
   ipcMain.on('pet:workspace', (event, mode) => {
     if (fromWindow(event, pet) && (mode === 'learn' || mode === 'workspace')) openWorkspace(mode === 'learn')

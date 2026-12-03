@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('kanshanDesktop', {
   expandPet: expanded => ipcRenderer.send('pet:expand', expanded === true),
+  detachedPetCallout: true,
   showPetPanel: revision => ipcRenderer.send('pet:show-panel', revision),
   startPetWalk: () => ipcRenderer.send('pet:start-walk'),
   returnFromWalk: immediately => ipcRenderer.send('pet:return-from-walk', immediately === true),

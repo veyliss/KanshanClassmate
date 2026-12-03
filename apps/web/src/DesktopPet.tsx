@@ -20,12 +20,13 @@ type PetLayout = {
   callout: PetRect
   width: number
   height: number
+  detachedCallout?: boolean
   panelRevision?: number
 }
 type PanelHost = { popup: Window; body: HTMLElement; stylesReady: Promise<void[]> }
 type PetGesture = GesturePlayback & { automatic: boolean }
 type PanelView = 'study' | 'play' | 'focus' | 'wardrobe' | 'review'
-type WalkPhase = 'stopped' | 'walking' | 'looking'
+type WalkPhase = 'stopped' | 'walking' | 'looking' | 'returning'
 
 const interactions = ['wave', 'peek', 'hop'] as const
 const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', wake: '醒来啦。', pat: '被摸摸头啦。', highFive: '击掌！' }
@@ -36,6 +37,7 @@ declare global {
   interface Window {
     kanshanDesktop?: {
       expandPet(expanded: boolean): void
+      detachedPetCallout?: boolean
       showPetPanel?(revision: number): void
       startPetWalk?(): void
       returnFromWalk?(immediately?: boolean): void
@@ -51,8 +53,8 @@ declare global {
   }
 }
 
-function openPanelHost(): PanelHost | null {
-  const popup = window.open('about:blank', 'kanshan-pet-panel')
+function openPanelHost(detachedCallout: boolean): PanelHost | null {
+  const popup = window.open('about:blank', detachedCallout ? 'kanshan-pet-callout' : 'kanshan-pet-panel')
   if (!popup?.document.body) return null
   const target = popup.document
   target.head.replaceChildren()
@@ -80,6 +82,7 @@ export function DesktopPet() {
   const walking = walkPhase !== 'stopped'
   const [state, setState] = useState<CompanionState>('idle')
   const [gesture, setGesture] = useState<PetGesture>()
+  const [gestureFallbackID, setGestureFallbackID] = useState<number>()
   const [home, setHome] = useState<Home | null>(null)
   const [wardrobe, setWardrobe] = useState<{ userID: string; session: number; outfit: PetOutfit } | null>(null)
   const [error, setError] = useState('')
@@ -89,6 +92,7 @@ export function DesktopPet() {
   const retryButton = useRef<HTMLButtonElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
   const homeRequest = useRef<AbortController | null>(null)
+  const panelHostRef = useRef<PanelHost | null>(null)
   const nextInteraction = useRef(0)
   const nextPlaybackID = useRef(0)
   const wasResting = useRef(false)
@@ -112,9 +116,14 @@ export function DesktopPet() {
   const gestureBlocked = displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ||
     (gesture?.kind !== 'wake' && ((walking && !walkingGesture) || focusRunning)) || (gesture?.automatic && !canAutoplay)
   const activeGesture = gestureBlocked ? undefined : gesture
+  const highFiving = activeGesture?.kind === 'highFive'
+  const highFiveFeedback = highFiving && (reducedMotion || gestureFallbackID === activeGesture.id)
+  const canAct = canInteract && !highFiving
   const playGesture = useCallback((kind: CompanionGesture, automatic = false) => {
-    setGesture({ kind, automatic, id: nextPlaybackID.current++ })
+    const next = { kind, automatic, id: nextPlaybackID.current++ }
+    setGesture(current => current?.kind === 'highFive' && kind !== 'wake' ? current : next)
   }, [])
+  const showGestureFallback = useCallback((failed: GesturePlayback) => setGestureFallbackID(failed.id), [])
   const finishGesture = useCallback((finished: GesturePlayback) => {
     setGesture(current => current?.id === finished.id ? undefined : current)
   }, [])
@@ -175,9 +184,26 @@ export function DesktopPet() {
   const canPat = canAutoplay && !gesture && !expanded && !reducedMotion
   useEffect(() => () => clearTimeout(patTimer.current), [canPat])
 
+  const ensurePanelHost = useCallback((replace = false) => {
+    if (!replace && panelHostRef.current && !panelHostRef.current.popup.closed) return true
+    const host = openPanelHost(desktop?.detachedPetCallout === true)
+    panelHostRef.current = host
+    setPanelHost(host)
+    return !!host
+  }, [desktop])
+
   useLayoutEffect(() => {
     document.documentElement.classList.add('pet-window')
-    const unsubscribeLayout = desktop?.onPetLayoutChanged?.(setLayout)
+    let recoverFrame = 0
+    const unsubscribeLayout = desktop?.onPetLayoutChanged?.(next => {
+      cancelAnimationFrame(recoverFrame)
+      setLayout(next)
+      if (next.detachedCallout && next.panelRevision === undefined) {
+        recoverFrame = requestAnimationFrame(() => {
+          if (ensurePanelHost(true)) desktop?.expandPet(false)
+        })
+      }
+    })
     const unsubscribe = desktop?.onCompanionStateChanged?.(setState)
     const unsubscribeWalk = desktop?.onPetWalkingChanged?.(setWalkPhase)
     const unsubscribeSession = subscribeSessionReset(() => {
@@ -185,16 +211,18 @@ export function DesktopPet() {
       setWardrobe(null)
       if (!homeRequest.current) setRetry(previous => previous + 1)
     })
+    if (desktop?.detachedPetCallout) ensurePanelHost()
     // The native window keeps its size when its renderer reloads.
     desktop?.expandPet(false)
     return () => {
+      cancelAnimationFrame(recoverFrame)
       document.documentElement.classList.remove('pet-window')
       unsubscribeLayout?.()
       unsubscribe?.()
       unsubscribeWalk?.()
       unsubscribeSession()
     }
-  }, [desktop])
+  }, [desktop, ensurePanelHost])
 
   useLayoutEffect(() => {
     if (!panelHost) return
@@ -278,9 +306,7 @@ export function DesktopPet() {
   }, [expanded, needsHome, panelHost, retry])
 
   function setPanelOpen(next: boolean) {
-    if (next && desktop?.showPetPanel && (!panelHost || panelHost.popup.closed)) {
-      setPanelHost(openPanelHost())
-    }
+    if (next && desktop?.showPetPanel) ensurePanelHost()
     desktop?.expandPet(next)
     if (!hasNativeLayout) setWebExpanded(next)
   }
@@ -311,7 +337,7 @@ export function DesktopPet() {
   }
 
   function startWalk() {
-    if (!canInteract || reducedMotion) return
+    if (!canAct || reducedMotion) return
     leaveHead()
     setGesture(undefined)
     desktop?.startPetWalk?.()
@@ -330,12 +356,20 @@ export function DesktopPet() {
     setPanelOpen(false)
   }
 
-  function renderPanel(content: ReactNode) {
-    if (!panelHost || panelRevision === undefined || panelHost.popup.closed) return content
-    return createPortal(
-      <div className="desk-pet pet-panel-window" data-placement={layout?.placement}>{content}</div>,
-      panelHost.body,
-    )
+  function renderCallout(content: ReactNode) {
+    const callout = layout?.callout
+    const inline = <div className="pet-callout" style={callout ? {
+      left: callout.x, top: callout.y, width: callout.width, height: callout.height,
+    } : undefined}>{content}</div>
+    if (panelHost && panelRevision !== undefined && !panelHost.popup.closed) {
+      return createPortal(
+        <div className="desk-pet pet-panel-window" data-native-layout data-placement={layout?.placement}>
+          {layout?.detachedCallout ? inline : content}
+        </div>,
+        panelHost.body,
+      )
+    }
+    return layout?.detachedCallout ? null : inline
   }
 
   const goal = home?.goals.find(item => item.id === home.current_goal_id)
@@ -344,13 +378,13 @@ export function DesktopPet() {
   const description = error || (goal ? step?.title || '所有阶段已完成' : '打开学习空间，开始今天的学习。')
   const focusCaption = displayState === 'sleepy' || focus.phase === 'ready' ? undefined
     : focus.phase === 'done' ? '专注完成' : `${focusRunning ? '专注中' : '专注暂停'} ${clockText(focus.remaining)}`
-  const caption = displayState === 'sleepy' ? companionCaptions.sleepy : walking ? '散步中 · 点我返回'
-    : focusCaption || (greeting ? (greeting.goal_id ? '回来啦，接着学吧。' : '欢迎回来。') : companionCaptions[displayState])
+  const walkCaption = walkPhase === 'returning' ? '正在返回…' : walking ? '散步中 · 点我返回' : undefined
+  const caption = displayState === 'sleepy' ? companionCaptions.sleepy : highFiveFeedback ? gestureMessages.highFive
+    : walkCaption || focusCaption || (greeting ? (greeting.goal_id ? '回来啦，接着学吧。' : '欢迎回来。') : companionCaptions[displayState])
   const pose = displayState === 'sleepy' ? 'sleepy' : walking ? (walkPhase === 'looking' ? 'idle' : 'curious')
     : focusRunning && resting === false && displayState === 'idle' ? 'thinking' : displayState
   const outfit = wardrobe && isOutfitUnlocked(wardrobe.outfit, home?.total_xp ?? null) ? wardrobe.outfit : 'none'
   const figure = layout?.figure
-  const callout = layout?.callout
   const figureStyle = layout && figure ? {
     width: figure.width, height: figure.height,
     left: layout.placement === 'left' ? undefined : figure.x,
@@ -361,6 +395,7 @@ export function DesktopPet() {
 
   return (
     <main className="desk-pet" data-state={displayState} data-walking={walking || undefined} data-placement={layout?.placement ?? 'above'}
+      data-detached-callout={layout?.detachedCallout || undefined}
       data-native-layout={hasNativeLayout || undefined} data-layout-pending={hasNativeLayout && !layout ? true : undefined}
       onKeyDown={event => {
         if (expanded && event.key === 'Escape') {
@@ -371,7 +406,7 @@ export function DesktopPet() {
       }}>
       <div className="pet-figure" style={figureStyle}>
         <button type="button" className="pet-toggle" ref={toggleButton}
-          aria-label={walking ? '结束散步并返回' : expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
+          aria-label={walkPhase === 'returning' ? '正在返回' : walking ? '结束散步并返回' : expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
           aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={togglePanel}
           onPointerMove={trackHead} onPointerLeave={leaveHead} onPointerDown={leaveHead}
           onContextMenu={event => {
@@ -381,12 +416,12 @@ export function DesktopPet() {
             setPanelView('play')
             if (!expanded) setPanelOpen(true)
           }}>
-          <CompanionImage state={pose} outfit={outfit} gesture={activeGesture} onGestureEnd={finishGesture} onReturnToIdle={returnToIdle} />
+          <CompanionImage state={pose} outfit={outfit} gesture={activeGesture} onGestureEnd={finishGesture}
+            onGestureFallback={showGestureFallback} onReturnToIdle={returnToIdle} />
         </button>
         {desktop && <div className="pet-grip" title="拖动这里移动桌宠" aria-hidden="true" />}
       </div>
-      <div className="pet-callout" style={callout ? { left: callout.x, top: callout.y, width: callout.width, height: callout.height } : undefined}>
-        {expanded ? renderPanel(
+      {renderCallout(expanded ? (
           <section className="pet-panel" id="pet-panel" aria-label="桌宠快捷面板">
             <header className="pet-panel-header">
               {panelView === 'study' || panelView === 'play' ? (
@@ -399,6 +434,7 @@ export function DesktopPet() {
               </button>}
               {desktop && <button type="button" className="pet-close" onClick={() => desktop.closePet()}>关闭桌宠</button>}
             </header>
+            {highFiveFeedback && <p className="pet-gesture-feedback" role="status">{gestureMessages.highFive}</p>}
             {panelView === 'study' ? <>
             <div className="pet-task" role="status">
               <span className="pet-context"><Icon name="flag" size={13} />当前目标</span>
@@ -437,7 +473,7 @@ export function DesktopPet() {
                   {settings.resting ? '我休息好了' : '歇一会儿'}
                 </button>
                 <button className="pet-interact" type="button" onClick={() => playInteraction(false)}
-                  disabled={!canInteract}>
+                  disabled={!canAct}>
                   <Icon name="sparkles" size={13} />互动一下
                 </button>
               </>}
@@ -449,9 +485,9 @@ export function DesktopPet() {
             </div>
             </> : panelView === 'play' ? <div className="pet-play">
               <div className="pet-play-actions" role="group" aria-label="和桌宠互动">
-                <button type="button" disabled={!canInteract} onClick={() => playGesture('pat')}><Icon name="sparkles" size={16} />摸摸头</button>
-                <button type="button" disabled={!canInteract} onClick={() => playGesture('highFive')}><Icon name="hand" size={16} />击掌</button>
-                {desktop?.startPetWalk && <button type="button" disabled={!canInteract || reducedMotion} onClick={startWalk}
+                <button type="button" disabled={!canAct} onClick={() => playGesture('pat')}><Icon name="sparkles" size={16} />摸摸头</button>
+                <button type="button" disabled={!canAct} onClick={() => playGesture('highFive')}><Icon name="hand" size={16} />击掌</button>
+                {desktop?.startPetWalk && <button type="button" disabled={!canAct || reducedMotion} onClick={startWalk}
                   title={reducedMotion ? '系统已开启减少动态效果' : undefined}><Icon name="footprints" size={16} />出去走走</button>}
               </div>
               <div className="pet-play-tools">
@@ -466,7 +502,7 @@ export function DesktopPet() {
                 </button>
               </div>
             </div> : panelView === 'focus' ? (
-              <PetFocus focus={focus} resting={displayState === 'sleepy'} canStart={resting === false && !walking} />
+              <PetFocus focus={focus} resting={displayState === 'sleepy'} canStart={resting === false && !walking && !highFiving} />
             ) : panelView === 'wardrobe' ? (
               <PetWardrobe equipped={outfit} xp={home?.total_xp ?? null} error={error} onEquip={equipOutfit}
                 onRetry={() => setRetry(previous => previous + 1)} />
@@ -474,13 +510,12 @@ export function DesktopPet() {
               <PetQuickReview openWorkspace={() => open(false)} />
             )}
           </section>
-        ) : <p className="pet-caption" data-focus={focusCaption && !walking ? focus.phase : undefined}
-          role={focusRunning && focusCaption && !walking ? 'timer' : 'status'}>
-          {focusCaption && !walking && <Icon name={focus.phase === 'done' ? 'flag' : 'clock'} size={13} />}
+        ) : <p className="pet-caption" data-focus={focusCaption && !walking && !highFiveFeedback ? focus.phase : undefined}
+          role={focusRunning && focusCaption && !walking && !highFiveFeedback ? 'timer' : 'status'}>
+          {focusCaption && !walking && !highFiveFeedback && <Icon name={focus.phase === 'done' ? 'flag' : 'clock'} size={13} />}
           {caption}
-        </p>}
-      </div>
-      <p className="visually-hidden" role="status">{activeGesture && !activeGesture.automatic && !walking ? gestureMessages[activeGesture.kind] : ''}</p>
+        </p>)}
+      <p className="visually-hidden" role="status">{activeGesture && !activeGesture.automatic && !walking && !highFiveFeedback ? gestureMessages[activeGesture.kind] : ''}</p>
     </main>
   )
 }

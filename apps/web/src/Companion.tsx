@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import idle from '../../../assets/liu-kanshan/animations/idle.gif'
 import thinking from '../../../assets/liu-kanshan/animations/use-computer.gif'
 import encouraging from '../../../assets/liu-kanshan/animations/wave.gif'
@@ -24,18 +24,21 @@ const gestureClips = {
   pat: { src: headPat, duration: 1060 },
   highFive: { src: highFive, duration: 1630 },
 }
+const poseLoadTimeout = 2500
 const gestureBlobs = new Map<string, Promise<Blob>>()
 
 function loadGestureBlob(src: string): Promise<Blob> {
   const cached = gestureBlobs.get(src)
   if (cached) return cached
-  const pending = fetch(src).then(response => {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), poseLoadTimeout)
+  const pending = fetch(src, { signal: controller.signal }).then(response => {
     if (!response.ok) throw new Error('Unable to read gesture image')
     return response.blob()
   }).catch(cause => {
     gestureBlobs.delete(src)
     throw cause
-  })
+  }).finally(() => clearTimeout(timeout))
   gestureBlobs.set(src, pending)
   return pending
 }
@@ -53,18 +56,41 @@ function subscribeToMotion(change: () => void) {
 const prefersStill = () => window.matchMedia(reducedMotionQuery).matches
 export const useReducedMotion = () => useSyncExternalStore(subscribeToMotion, prefersStill, () => true)
 
-type Poses = { current: string; previous?: string }
+type Poses = { current: string; previous?: string; playback?: GesturePlayback; completed?: GesturePlayback }
+const gestureFeedbackDuration = 1200
 
-export function CompanionImage({ state, outfit, gesture, onGestureEnd, onReturnToIdle }: {
+async function readyPose(src: string, fallback: string) {
+  const image = new Image()
+  image.src = src
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      image.decode(),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Pose image decoding timed out')), poseLoadTimeout)
+      }),
+    ])
+    return src
+  } catch {
+    image.removeAttribute('src')
+    return fallback
+  } finally { clearTimeout(timeout) }
+}
+
+export function CompanionImage({ state, outfit, gesture, onGestureEnd, onGestureFallback, onReturnToIdle }: {
   state: CompanionState
   outfit?: PetOutfit
   gesture?: GesturePlayback
   onGestureEnd?: (gesture: GesturePlayback) => void
+  onGestureFallback?: (gesture: GesturePlayback) => void
   onReturnToIdle?: (state: CompanionState) => void
 }) {
   const reduced = useReducedMotion()
   const still = state === 'sleepy' ? sleepyStill : idleStill
   const [poses, setPoses] = useState<Poses>({ current: still })
+  const playbackURLs = useRef(new Set<string>())
+  const basePose = useRef(images[state])
+  useLayoutEffect(() => { basePose.current = images[state] }, [state])
   const clip = gesture && gesture.kind !== 'hop' ? gestureClips[gesture.kind] : undefined
   const source = clip?.src ?? images[state]
   const idleAfter = !gesture && (state === 'happy' || state === 'encouraging') ? state : undefined
@@ -73,7 +99,7 @@ export function CompanionImage({ state, outfit, gesture, onGestureEnd, onReturnT
     if (reduced || gesture?.kind === 'hop') {
       setPoses({ current: still })
       if (reduced && gesture && onGestureEnd) {
-        const settle = setTimeout(() => onGestureEnd(gesture), 1200)
+        const settle = setTimeout(() => onGestureEnd(gesture), gestureFeedbackDuration)
         return () => clearTimeout(settle)
       }
       return
@@ -81,33 +107,41 @@ export function CompanionImage({ state, outfit, gesture, onGestureEnd, onReturnT
     let current = true
     let settle: ReturnType<typeof setTimeout>
     let playbackURL: string | undefined
-    async function show(src: string) {
-      if (clip) {
-        try {
-          const blob = await loadGestureBlob(src)
-          if (!current) return
-          // Give the cached GIF bytes a fresh image resource for each playback.
-          playbackURL = URL.createObjectURL(blob)
-          src = playbackURL
-        } catch { src = still }
-      }
-      if (!current) return
-      const image = new Image()
-      image.src = src
-      try { await image.decode() } catch { src = still }
-      if (current) setPoses(previous => previous.current === src ? previous : { previous: previous.current, current: src })
+    function show(src: string, playback?: GesturePlayback) {
+      setPoses(previous => previous.current === src && previous.playback === playback ? previous : {
+        current: src, previous: previous.current === src ? previous.previous : previous.current, playback,
+      })
     }
     // Coalesce brief stream state updates before fetching another animation.
     const start = setTimeout(async () => {
-      await show(source)
+      if (clip && gesture) {
+        let src = still
+        try {
+          const blob = await loadGestureBlob(source)
+          if (!current) return
+          // Give the cached GIF bytes a fresh image resource for each playback.
+          playbackURL = URL.createObjectURL(blob)
+          src = await readyPose(playbackURL, still)
+        } catch { /* Use the still pose when the gesture asset is unavailable. */ }
+        if (!current) return
+        if (src === playbackURL) {
+          playbackURLs.current.add(playbackURL)
+        } else {
+          if (playbackURL) URL.revokeObjectURL(playbackURL)
+          if (gesture.kind === 'highFive') onGestureFallback?.(gesture)
+        }
+        playbackURL = undefined
+        show(src, gesture)
+        return
+      }
+      const src = await readyPose(source, still)
       if (!current) return
-      if (clip && gesture && onGestureEnd) {
-        settle = setTimeout(() => onGestureEnd(gesture), clip.duration)
-      } else if (idleAfter) {
+      show(src)
+      if (idleAfter) {
         // The original dribble and wave each return to the standing pose after 80 frames at 20 fps.
         settle = setTimeout(() => {
           if (onReturnToIdle) onReturnToIdle(idleAfter)
-          else void show(idle)
+          else void readyPose(idle, still).then(src => { if (current) show(src) })
         }, 4000)
       }
     }, clip ? 0 : 85)
@@ -117,13 +151,64 @@ export function CompanionImage({ state, outfit, gesture, onGestureEnd, onReturnT
       clearTimeout(settle)
       if (playbackURL) URL.revokeObjectURL(playbackURL)
     }
-  }, [clip, gesture, idleAfter, onGestureEnd, onReturnToIdle, reduced, source, still])
+  }, [clip, gesture, idleAfter, onGestureEnd, onGestureFallback, onReturnToIdle, reduced, source, still])
+
+  const playback = !reduced && poses.playback === gesture ? poses.playback : undefined
+  const playbackSource = playback ? poses.current : undefined
+  useEffect(() => {
+    if (!clip || !playback || !onGestureEnd) return
+    const animateHighFive = playback.kind === 'highFive'
+    if (animateHighFive && playbackSource === still) {
+      const settle = setTimeout(() => onGestureEnd(playback), gestureFeedbackDuration)
+      return () => clearTimeout(settle)
+    }
+    let current = true
+    let settle: ReturnType<typeof setTimeout>
+    // Start timing after the decoded GIF has been painted into the current pose.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        settle = setTimeout(async () => {
+          if (!animateHighFive) {
+            onGestureEnd(playback)
+            return
+          }
+          const src = await readyPose(basePose.current, still)
+          if (current) setPoses(active => ({ current: src, previous: active.current, completed: playback }))
+        }, clip.duration)
+      })
+    })
+    return () => {
+      current = false
+      cancelAnimationFrame(frame)
+      clearTimeout(settle)
+    }
+  }, [clip, onGestureEnd, playback, playbackSource, still])
+
+  useLayoutEffect(() => {
+    // An outgoing picture keeps using its URL until the crossfade removes it from the DOM.
+    for (const url of playbackURLs.current) {
+      if (url === poses.current || url === poses.previous) continue
+      URL.revokeObjectURL(url)
+      playbackURLs.current.delete(url)
+    }
+  }, [poses])
 
   useEffect(() => {
-    if (!poses.previous) return
-    const cleanup = setTimeout(() => setPoses(active => active === poses ? { current: active.current } : active), 180)
+    const urls = playbackURLs.current
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url)
+      urls.clear()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!poses.previous) {
+      if (poses.completed && poses.completed === gesture) onGestureEnd?.(poses.completed)
+      return
+    }
+    const cleanup = setTimeout(() => setPoses(active => active === poses ? { ...active, previous: undefined } : active), 180)
     return () => clearTimeout(cleanup)
-  }, [poses])
+  }, [gesture, onGestureEnd, poses])
 
   const hopping = !reduced && gesture?.kind === 'hop'
   const frames = reduced || hopping ? [still] : poses.previous ? [poses.previous, poses.current] : [poses.current]
