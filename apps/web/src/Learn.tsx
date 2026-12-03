@@ -376,7 +376,7 @@ export function Learn({
                         <div className="learning-space-message-tools">
                           <ReplySignature onOpen={onOpenPartner} />
                           <Sources sources={message.sources} />
-                          {message.request_id === emptySourcesFor && !message.sources.length && <span>这次检索暂无可用知乎来源</span>}
+                          {message.request_id === emptySourcesFor && !message.sources.length && <span>这次检索暂无可用参考资料</span>}
                           {message.content && message.status !== 'streaming' && <CopyButton label="复制回复" getText={() => message.content} />}
                           {message.status === 'completed' && message.content.trim() && <button type="button" className="knowledge-cards-save" disabled={!card && !!knowledge.mutation}
                               onClick={() => card ? knowledge.showCard(card.id) : void knowledge.save(message.id)}>

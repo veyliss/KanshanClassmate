@@ -26,11 +26,24 @@ const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sl
 const petPanelName = 'kanshan-pet-panel'
 const petCalloutName = 'kanshan-pet-callout'
 
-function allowSource(value) {
-  if (!URL.canParse(value)) return false
+function sourceURL(value) {
+  if (typeof value !== 'string' || /[\u0000-\u0020\u007f\\]/.test(value)) return
+  const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1]
+  if (!authority || /[:@]/.test(authority) || !URL.canParse(value)) return
   const url = new URL(value)
-  return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
-    (url.hostname === 'zhihu.com' || url.hostname.endsWith('.zhihu.com'))
+  const host = url.hostname.replace(/\.$/, '')
+  const labels = host.split('.')
+  const suffix = labels[labels.length - 1]
+  if (host.length > 253 || labels.length < 2 || !/[a-z]/.test(suffix) ||
+    /^(?:local|localhost|internal|test|invalid)$/.test(suffix) ||
+    labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return
+  return url
+}
+
+function openExternalSource(window, url) {
+  void shell.openExternal(url.href).catch(() => {
+    if (!window.isDestroyed()) dialog.showErrorBox('原文打开失败', '请检查系统默认浏览器设置。')
+  })
 }
 
 function makeWindow(options) {
@@ -60,9 +73,9 @@ function makeWindow(options) {
         },
       }
     }
-    if (allowSource(url)) void shell.openExternal(url).catch(() => {
-      if (!window.isDestroyed()) dialog.showErrorBox('原文打开失败', '请检查系统默认浏览器设置。')
-    })
+    const source = sourceURL(url)
+    const hostname = source?.hostname.replace(/\.$/, '')
+    if (hostname === 'zhihu.com' || hostname?.endsWith('.zhihu.com')) openExternalSource(window, source)
     return { action: 'deny' }
   })
   return window
@@ -396,6 +409,11 @@ app.whenReady().then(() => {
   ipcMain.on('pet:close', event => { if (fromWindow(event, pet)) pet.close() })
   ipcMain.on('workspace:companion-state', (event, state) => {
     if (fromWindow(event, workspace) && companionStates.has(state)) setCompanionState(state)
+  })
+  ipcMain.on('workspace:open-source', (event, value) => {
+    if (!fromWindow(event, workspace)) return
+    const source = sourceURL(value)
+    if (source) openExternalSource(workspace, source)
   })
   ipcMain.on('pet:request-companion-state', event => {
     if (fromWindow(event, pet)) event.sender.send('pet:companion-state', companionState)

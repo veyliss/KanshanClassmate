@@ -1,5 +1,16 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+if (process.isMainFrame) {
+  document.addEventListener('click', event => {
+    if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
+    const link = event.target.closest('a[data-learning-source]')
+    const href = link?.getAttribute('href')
+    if (!href) return
+    event.preventDefault()
+    ipcRenderer.send('workspace:open-source', href)
+  })
+}
+
 contextBridge.exposeInMainWorld('kanshanDesktop', {
   expandPet: expanded => ipcRenderer.send('pet:expand', expanded === true),
   detachedPetCallout: true,

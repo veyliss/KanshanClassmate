@@ -169,7 +169,9 @@
 .learning-space-sources ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .learning-space-sources li { padding: 12px 14px; border-radius: 7px; background: #f4f6ef; }
 .learning-space-source-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.learning-space-source-identity { min-width: 0; overflow-wrap: anywhere; }
 .learning-space-source-heading strong { font-size: .86rem; line-height: 1.7; }
+.learning-space-source-identity small { display: block; color: var(--chat-muted); font-size: .74rem; line-height: 1.5; }
 .learning-space-source-heading a { flex-shrink: 0; color: var(--chat-accent); font-size: .77rem; text-underline-offset: .2em; }
 .learning-space-sources p { max-height: 8rem; overflow-y: auto; margin: 5px 0 0; color: var(--chat-muted); font-size: .81rem; line-height: 1.8; white-space: pre-wrap; }
 

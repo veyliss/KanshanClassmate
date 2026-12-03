@@ -228,7 +228,7 @@ export function KnowledgeCards({ goal, state, onUnauthorized }: { goal: Goal; st
                   <button type="button" className="knowledge-cards-delete" disabled={!!state.mutation} onClick={() => void removeCard(currentDetail.id)}>{state.mutation?.kind === 'delete' ? '正在删除…' : '确认删除'}</button></div>
               </div>}
             </>}
-          </> : state.cards.length > 0 && <div className="knowledge-cards-reading-empty"><Icon name="book" size={25} /><h3>从索引选一张卡片</h3><p>完整的讲解和知乎原文，会一起保存在这页学习手记里。</p></div>}
+          </> : state.cards.length > 0 && <div className="knowledge-cards-reading-empty"><Icon name="book" size={25} /><h3>从索引选一张卡片</h3><p>学习手记保存了完整的讲解和参考资料。</p></div>}
         </section>
       </div>
       {state.feedback && <p className={`knowledge-cards-feedback${state.feedback.error ? ' is-error' : ''}`} role={state.feedback.error ? 'alert' : 'status'}>{state.feedback.text}</p>}

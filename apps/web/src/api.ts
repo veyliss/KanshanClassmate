@@ -56,9 +56,17 @@ export async function listPathVersions(goalID: string, signal?: AbortSignal) {
 }
 
 export function sourceURL(value: string) {
+  if (typeof value !== 'string' || /[\u0000-\u0020\u007f\\]/.test(value)) return undefined
+  const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1]
+  if (!authority || /[:@]/.test(authority)) return undefined
   try {
-    const url = new URL(value)
-    if (url.protocol === 'https:' && !url.username && !url.password && !url.port && (url.hostname === 'zhihu.com' || url.hostname.endsWith('.zhihu.com'))) return url.href
+    const host = new URL(value).hostname.replace(/\.$/, '')
+    const labels = host.split('.')
+    const suffix = labels[labels.length - 1]
+    if (host.length > 253 || labels.length < 2 || !/[a-z]/.test(suffix) ||
+      /^(?:local|localhost|internal|test|invalid)$/.test(suffix) ||
+      labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return undefined
+    return value
   } catch { /* Ignore invalid provider links. */ }
   return undefined
 }
