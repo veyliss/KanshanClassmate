@@ -69,6 +69,18 @@ npm run zhihu:tools -- -env-file ../../.env call quota --input '{"api_ids":["zhi
 
 知识库 ID 使用字符串传递。分页由调用方按 `HasMore/NextCursor` 或 `Paging.IsEnd/NextOffset` 显式推进，RAG 片段保留文档内的原始顺序。
 
+### 学习阶段的知乎问题与专题库
+
+在学习阶段打开「知乎问题」，可以查看按当前目标和阶段推荐的问题。展开某个问题才读取回答摘要，点击「加载更多回答」按知乎返回的下一页偏移量继续。问题与回答的原文链接保留溯源参数。[问题回答文档](https://developer.zhihu.com/docs?key=question_answers)
+
+专题库可通过服务端环境变量 `ZHIHU_TEACHING_KNOWLEDGE_BASES` 关联学习主题。用 `knowledge_bases` 查找库 ID，填写允许本应用学习者读取的库。
+
+```dotenv
+ZHIHU_TEACHING_KNOWLEDGE_BASES='[{"id":"123","name":"Go 并发专题","keywords":["Go 并发","Channel","goroutine"]}]'
+```
+
+每个库需要唯一的数字字符串 ID、展示名称，以及至少一个主题关键词。目标或阶段命中关键词时，本轮教学在匹配的库中检索，最多请求 4 条文档资料。未填写配置时使用公开检索。教学引用编号与参考资料列表对应，每条知识库资料带库名、文档名和摘录。资料包含有效的 HTTPS 原文时，学习者可以直接打开原文。[知识库检索说明](https://developer.zhihu.com/docs?key=knowledge_search)
+
 ### 文件和异步任务
 
 `--file` 指定单个本地文件。上传结果中的文件 ID 用于后续显式创建任务。任务创建可传稳定的 `idempotency_key`，重试同次操作时沿用同一个键。工具模块提供单次查询，任务状态、进度、失败信息和有时效的下载地址由响应返回。[PDF 文档](https://developer.zhihu.com/docs?key=pdf_parse)、[PPT 文档](https://developer.zhihu.com/docs?key=ppt_generation)
@@ -95,6 +107,6 @@ answer, err := client.Chat(ctx, zhihu.ChatRequest{
 })
 ```
 
-教学流程复用此模块进行知乎站内搜索，按需补搜全网。两路检索共享 15 秒超时。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和流式教学使用独立配置的 DeepSeek 或其他兼容模型。知乎直答由工具调用入口按需调用。[模型与知乎配置](../README.md#模型与知乎配置)
+教学流程复用此模块进行知乎站内搜索，按需补搜全网，并在命中配置的主题时并行检索专题库。公开检索与专题库共享 15 秒预算，专题库最多等待 6 秒。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和流式教学使用独立配置的 DeepSeek 或其他兼容模型。知乎直答由工具调用入口按需调用。[模型与知乎配置](../README.md#模型与知乎配置)
 
 本轮测试使用本地 HTTP 上游，真实账号授权、额度和生成效果保留到后续联调验收。
