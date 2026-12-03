@@ -5,6 +5,13 @@ contextBridge.exposeInMainWorld('kanshanDesktop', {
   openWorkspace: () => ipcRenderer.send('pet:workspace', 'workspace'),
   openQuestion: () => ipcRenderer.send('pet:workspace', 'learn'),
   closePet: () => ipcRenderer.send('pet:close'),
+  setCompanionState: state => ipcRenderer.send('workspace:companion-state', state),
+  onCompanionStateChanged: callback => {
+    const handler = (_event, state) => callback(state)
+    ipcRenderer.on('pet:companion-state', handler)
+    ipcRenderer.send('pet:request-companion-state')
+    return () => ipcRenderer.removeListener('pet:companion-state', handler)
+  },
   onQuestionRequested: callback => {
     const handler = () => callback()
     ipcRenderer.on('workspace:question', handler)

@@ -8,24 +8,33 @@ export type Message = { id: string; request_id: string; step_id?: string; role: 
 export type Memory = { id: string; kind: 'preference' | 'learning'; content: string; updated_at: string }
 
 export class APIError extends Error {
-  constructor(public status: number, public code: string, message: string) { super(message) }
+  constructor(public status: number, public code: string, message: string, public sessionRevision = getSessionRevision()) { super(message) }
+}
+
+export class SessionChangedError extends Error {
+  constructor() { super('本次访问已更换，旧请求结果已忽略。') }
 }
 
 export async function checkedFetch(path: string, init: RequestInit = {}) {
+  const revision = getSessionRevision()
   const response = await fetch(`/api/v1${path}`, {
     ...init, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...init.headers },
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new APIError(response.status, data?.code || 'request_failed', data?.message || `请求未完成（HTTP ${response.status}），请稍后重试。`)
+    throw new APIError(response.status, data?.code || 'request_failed', data?.message || `请求未完成（HTTP ${response.status}），请稍后重试。`, revision)
   }
+  if (revision !== getSessionRevision()) throw new SessionChangedError()
   return response
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const revision = getSessionRevision()
   const response = await checkedFetch(path, init)
   if (response.status === 204) return undefined as T
-  return response.json()
+  const data = await response.json()
+  if (revision !== getSessionRevision()) throw new SessionChangedError()
+  return data
 }
 
 export function sourceURL(value: string) {
@@ -41,8 +50,47 @@ export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : '连接失败，请检查网络后重试。'
 }
 
-let sessionRequest: Promise<unknown> | undefined
-export function ensureSession(refresh = false) {
-  if (!sessionRequest || refresh) sessionRequest = api('/session', { method: 'POST' }).catch(error => { sessionRequest = undefined; throw error })
-  return sessionRequest
+type Session = { user_id: string }
+let sessionRevision = 0
+let sessionRequest: Promise<Session> | undefined
+let restoration: { request: Promise<Session>; pending: boolean } | undefined
+const sessionListeners = new Set<(revision: number) => void>()
+
+export function getSessionRevision() { return sessionRevision }
+
+// Invalidate cached UI before waiting for the replacement identity or its Home data.
+export function subscribeSessionReset(listener: (revision: number) => void) {
+  sessionListeners.add(listener)
+  return () => { sessionListeners.delete(listener) }
+}
+
+function requestSession() {
+  const request = api<Session>('/session', { method: 'POST' })
+  sessionRequest = request
+  void request.catch(() => { if (sessionRequest === request) sessionRequest = undefined })
+  return request
+}
+
+export function ensureSession() {
+  return sessionRequest || requestSession()
+}
+
+// Requests from an older revision join its replacement instead of creating another identity.
+// Callers may reread Home once; resource writes must never be replayed for the new identity.
+export function restoreSession(cause: unknown): Promise<Session> {
+  if (!(cause instanceof APIError) || cause.status !== 401) return Promise.reject(cause)
+  if (cause.sessionRevision !== sessionRevision || restoration?.pending) {
+    return sessionRequest || restoration?.request || ensureSession()
+  }
+  sessionRevision += 1
+  sessionRequest = undefined
+  const request = requestSession()
+  const current = { request, pending: true }
+  restoration = current
+  void request.then(
+    () => { current.pending = false },
+    () => { current.pending = false },
+  )
+  for (const listener of sessionListeners) listener(sessionRevision)
+  return request
 }

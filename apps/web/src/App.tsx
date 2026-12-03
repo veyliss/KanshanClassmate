@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   api,
   APIError,
+  SessionChangedError,
   ensureSession,
   errorMessage,
+  getSessionRevision,
+  restoreSession,
+  subscribeSessionReset,
   type CompanionState,
   type Completion,
   type Goal,
@@ -63,6 +67,8 @@ export function App() {
   const homeRequest = useRef(0)
   const mounted = useRef(true)
   const navigationVersion = useRef(0)
+  const sessionRecovery = useRef<Promise<void> | null>(null)
+  const renderedSession = getSessionRevision()
   const goal = home?.goals.find(item => item.id === goalID) || home?.goals.find(item => item.id === home.current_goal_id) || null
   const nextStep = goal?.steps.find(item => !item.completed)
   const step = goal?.steps.find(item => item.id === stepID) || nextStep || goal?.steps[0]
@@ -88,6 +94,33 @@ export function App() {
     }
     showView(next)
   }, [showView])
+
+  const resetSessionUI = useCallback(() => {
+    initialization.current += 1
+    homeRequest.current += 1
+    setHome(null)
+    setGoalID(null)
+    setStepID(null)
+    setTitle('')
+    setNewGoalOpen(false)
+    setGoalError('')
+    setSyncError('')
+    setCreating(false)
+    setCompleting(false)
+    pending.current = null
+    try {
+      sessionStorage.removeItem(pendingKey)
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith('kanshan.draft.')) sessionStorage.removeItem(key)
+      }
+    } catch { /* Recovery also works when draft storage is unavailable. */ }
+    history.replaceState({ ...history.state, kanshan: { goalID: null, stepID: null } }, '')
+    navigate('home')
+    setNotice('正在重新建立本次访问…')
+    setLoading(true)
+  }, [navigate])
+
+  useEffect(() => subscribeSessionReset(resetSessionUI), [resetSessionUI])
 
   useEffect(() => {
     const restore = () => {
@@ -127,8 +160,9 @@ export function App() {
 
   const loadHome = useCallback(async (preferred?: string, version = navigationVersion.current) => {
     const request = ++homeRequest.current
+    const revision = getSessionRevision()
     const data = await api<Home>('/home')
-    if (!mounted.current || request !== homeRequest.current) return
+    if (!mounted.current || request !== homeRequest.current || revision !== getSessionRevision()) return
     setHome(data)
     setSyncError('')
     setGoalID(previous => (
@@ -138,18 +172,35 @@ export function App() {
     return data
   }, [])
 
-  const recoverSession = useCallback(async (cause: unknown) => {
-    if (cause instanceof APIError && cause.status === 401) {
-      await ensureSession(true)
-      setGoalID(null)
-      setStepID(null)
-      navigate('home')
-      await loadHome()
-      if (mounted.current) setNotice('本次访问已重新建立，请选择学习目标。')
-    } else {
-      throw cause
+  const recoverSession = useCallback(async (cause: unknown): Promise<void> => {
+    if (cause instanceof SessionChangedError) return
+    if (!(cause instanceof APIError) || cause.status !== 401) throw cause
+    if (cause.sessionRevision !== getSessionRevision() || sessionRecovery.current) {
+      if (sessionRecovery.current) await sessionRecovery.current
+      return
     }
-  }, [loadHome, navigate])
+    const restoring = restoreSession(cause)
+    const revision = getSessionRevision()
+    const recovery = (async () => {
+      try {
+        await restoring
+        if (!mounted.current || revision !== getSessionRevision()) return
+        // One Home reread only. Another 401 is a reconnect error, not another identity refresh.
+        await loadHome()
+        if (mounted.current && revision === getSessionRevision()) setNotice('本次访问已重新建立，请选择学习目标。')
+      } catch (failure) {
+        if (mounted.current && revision === getSessionRevision()) {
+          setError(errorMessage(failure))
+          setNotice('')
+        }
+        throw failure
+      } finally {
+        if (mounted.current && revision === getSessionRevision()) setLoading(false)
+      }
+    })()
+    sessionRecovery.current = recovery
+    try { await recovery } finally { if (sessionRecovery.current === recovery) sessionRecovery.current = null }
+  }, [loadHome])
 
   const initialize = useCallback(async () => {
     const request = ++initialization.current
@@ -162,11 +213,13 @@ export function App() {
       if (request !== initialization.current || !mounted.current) return
       await loadHome()
     } catch (cause) {
-      if (mounted.current && request === initialization.current) setError(errorMessage(cause))
+      try { await recoverSession(cause) } catch (failure) {
+        if (mounted.current && request === initialization.current) setError(errorMessage(failure))
+      }
     } finally {
       if (mounted.current && request === initialization.current) setLoading(false)
     }
-  }, [loadHome])
+  }, [loadHome, recoverSession])
 
   useEffect(() => {
     mounted.current = true
@@ -182,10 +235,7 @@ export function App() {
   ), [navigate])
 
   useEffect(() => {
-    if (!window.kanshanDesktop) return
-    const channel = new BroadcastChannel('kanshan-companion')
-    channel.postMessage(state)
-    return () => channel.close()
+    window.kanshanDesktop?.setCompanionState?.(state)
   }, [state])
 
   function selectGoal(id: string) {
@@ -257,6 +307,7 @@ export function App() {
       // The in-memory request still preserves retries.
     }
     const requestVersion = navigationVersion.current
+    const requestSession = getSessionRevision()
     setCreating(true)
     setGoalError('')
     setError('')
@@ -267,8 +318,9 @@ export function App() {
         headers: { 'Idempotency-Key': pending.current.key },
         body: JSON.stringify({ title: input }),
       })
+      if (!mounted.current || requestSession !== getSessionRevision()) return
       const data = await loadHome(created.id, requestVersion)
-      if (!mounted.current) return
+      if (!mounted.current || requestSession !== getSessionRevision()) return
       pending.current = null
       try {
         sessionStorage.removeItem(pendingKey)
@@ -285,15 +337,16 @@ export function App() {
         setState('curious')
       }
     } catch (cause) {
+      if (requestSession !== getSessionRevision()) return
       try {
         await recoverSession(cause)
       } catch (failure) {
-        if (!mounted.current) return
+        if (!mounted.current || requestSession !== getSessionRevision()) return
         setGoalError(errorMessage(failure))
         if (requestVersion === navigationVersion.current) setState('encouraging')
       }
     } finally {
-      if (mounted.current) setCreating(false)
+      if (mounted.current && requestSession === getSessionRevision()) setCreating(false)
     }
   }
 
@@ -302,6 +355,7 @@ export function App() {
     const completedGoal = goal
     const completedStep = step
     const requestVersion = navigationVersion.current
+    const requestSession = getSessionRevision()
     let saved = false
     setStepID(step.id)
     setCompleting(true)
@@ -310,7 +364,7 @@ export function App() {
     setNextStage(null)
 
     function showCompletion(xp: number, following?: Goal['steps'][number]) {
-      if (!mounted.current || requestVersion !== navigationVersion.current) return
+      if (!mounted.current || requestVersion !== navigationVersion.current || requestSession !== getSessionRevision()) return
       setNextStage(following ? { goalID: completedGoal.id, stepID: following.id } : null)
       setState('happy')
       setNotice(`「${completedStep.title}」已完成，记录 ${xp} XP。${following ? '准备好就继续下一步。' : '这条学习路径已经走完了！'}`)
@@ -319,7 +373,7 @@ export function App() {
     try {
       const path = `/goals/${encodeURIComponent(completedGoal.id)}/steps/${encodeURIComponent(completedStep.id)}/completion`
       const completion = await api<Completion>(path, { method: 'PUT' })
-      if (!mounted.current) return
+      if (!mounted.current || requestSession !== getSessionRevision()) return
       saved = true
 
       // Keep the confirmed stage complete even if refreshing the cumulative XP fails.
@@ -341,15 +395,16 @@ export function App() {
         showCompletion(completion.xp_awarded, refreshedGoal.steps.find(item => !item.completed))
       }
     } catch (cause) {
+      if (requestSession !== getSessionRevision()) return
       try {
         await recoverSession(cause)
       } catch (failure) {
-        if (!mounted.current) return
+        if (!mounted.current || requestSession !== getSessionRevision()) return
         if (saved) setSyncError(errorMessage(failure))
         else if (requestVersion === navigationVersion.current) setError(errorMessage(failure))
       }
     } finally {
-      if (mounted.current) setCompleting(false)
+      if (mounted.current && requestSession === getSessionRevision()) setCompleting(false)
     }
   }
 
@@ -432,7 +487,7 @@ export function App() {
             {view === 'learn' && (goal && step
               ? <Learn key={goal.conversation_id} onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
                 headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
-                headerActions={goalPicker} goal={goal} step={step} onState={setState} onUnauthorized={recoverSession}
+                headerActions={goalPicker} goal={goal} step={step} onState={next => { if (renderedSession === getSessionRevision()) setState(next) }} onUnauthorized={recoverSession}
                 completing={completing} onComplete={() => void completeStep()} />
               : <section className="empty"><Icon name="book" size={31} /><h2>开启第一段学习对话</h2>
                 <p>先定一个目标，再跟看山一起开始第一阶段。</p>

@@ -13,6 +13,8 @@ function workspaceOrigin() {
 let origin
 let pet
 let workspace
+let companionState = 'idle'
+const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 
 function allowSource(value) {
   if (!URL.canParse(value)) return false
@@ -92,14 +94,22 @@ function openWorkspace(question) {
     title: '看山同学', width: 1040, height: 760, minWidth: 340, minHeight: 420,
     backgroundColor: '#f7f6eb',
   })
-  workspace.on('closed', () => { workspace = undefined })
+  workspace.on('closed', () => {
+    workspace = undefined
+    setCompanionState('idle')
+  })
   void load(workspace, origin + (question ? '/?tab=learn' : '/'))
 }
 
-function fromPet(event) {
+function setCompanionState(state) {
+  companionState = state
+  if (pet && !pet.isDestroyed()) pet.webContents.send('pet:companion-state', state)
+}
+
+function fromWindow(event, window) {
   const frame = event.senderFrame
-  return pet && !pet.isDestroyed() && event.sender === pet.webContents && frame &&
-    frame === pet.webContents.mainFrame && URL.canParse(frame.url) && new URL(frame.url).origin === origin
+  return window && !window.isDestroyed() && event.sender === window.webContents && frame &&
+    frame === window.webContents.mainFrame && URL.canParse(frame.url) && new URL(frame.url).origin === origin
 }
 
 app.whenReady().then(() => {
@@ -107,12 +117,18 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   ipcMain.on('pet:expand', (event, expanded) => {
-    if (fromPet(event) && typeof expanded === 'boolean') pet.setBounds(petBounds(expanded, pet.getBounds()))
+    if (fromWindow(event, pet) && typeof expanded === 'boolean') pet.setBounds(petBounds(expanded, pet.getBounds()))
   })
   ipcMain.on('pet:workspace', (event, mode) => {
-    if (fromPet(event) && (mode === 'learn' || mode === 'workspace')) openWorkspace(mode === 'learn')
+    if (fromWindow(event, pet) && (mode === 'learn' || mode === 'workspace')) openWorkspace(mode === 'learn')
   })
-  ipcMain.on('pet:close', event => { if (fromPet(event)) pet.close() })
+  ipcMain.on('pet:close', event => { if (fromWindow(event, pet)) pet.close() })
+  ipcMain.on('workspace:companion-state', (event, state) => {
+    if (fromWindow(event, workspace) && companionStates.has(state)) setCompanionState(state)
+  })
+  ipcMain.on('pet:request-companion-state', event => {
+    if (fromWindow(event, pet)) event.sender.send('pet:companion-state', companionState)
+  })
   openPet()
   app.on('activate', openPet)
 }).catch(error => { dialog.showErrorBox('桌面伙伴启动失败', error.message); app.quit() })

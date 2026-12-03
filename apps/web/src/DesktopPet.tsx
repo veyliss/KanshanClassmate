@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, APIError, ensureSession, errorMessage } from './api'
+import { api, ensureSession, errorMessage, getSessionRevision, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
 import { Companion } from './Companion'
 import { Icon } from './Icon'
@@ -12,20 +12,25 @@ declare global {
       openWorkspace(): void
       openQuestion(): void
       closePet(): void
+      setCompanionState(state: CompanionState): void
+      onCompanionStateChanged(callback: (state: CompanionState) => void): () => void
       onQuestionRequested(callback: () => void): () => void
     }
   }
 }
 
-const states = new Set<CompanionState>(['idle', 'thinking', 'happy', 'curious', 'encouraging', 'sleepy'])
-
 async function loadHome() {
   await ensureSession()
-  try { return await api<Home>('/home') } catch (error) {
-    if (!(error instanceof APIError && error.status === 401)) throw error
-    await ensureSession(true)
-    return api<Home>('/home')
+  let session = getSessionRevision()
+  let home: Home
+  try {
+    home = await api<Home>('/home')
+  } catch (error) {
+    await restoreSession(error)
+    session = getSessionRevision()
+    home = await api<Home>('/home')
   }
+  return { home, session }
 }
 
 export function DesktopPet() {
@@ -42,15 +47,14 @@ export function DesktopPet() {
 
   useEffect(() => {
     document.documentElement.classList.add('pet-window')
-    const channel = new BroadcastChannel('kanshan-companion')
-    channel.onmessage = event => {
-      if (states.has(event.data)) setState(event.data)
-    }
+    const unsubscribe = desktop?.onCompanionStateChanged?.(setState)
+    const unsubscribeSession = subscribeSessionReset(() => setHome(null))
     // The native window keeps its size when its renderer reloads.
     desktop?.expandPet(false)
     return () => {
       document.documentElement.classList.remove('pet-window')
-      channel.close()
+      unsubscribe?.()
+      unsubscribeSession()
     }
   }, [desktop])
 
@@ -60,12 +64,12 @@ export function DesktopPet() {
     function refresh() {
       const request = ++revision
       setRefreshing(true)
-      void loadHome().then(value => {
-        if (request !== revision) return
+      void loadHome().then(({ home, session }) => {
+        if (request !== revision || session !== getSessionRevision()) return
         if (retryButton.current && document.activeElement === retryButton.current) {
           openButton.current?.focus({ preventScroll: true })
         }
-        setHome(value)
+        setHome(home)
         setError('')
       }).catch(cause => {
         if (request === revision) setError(errorMessage(cause))
