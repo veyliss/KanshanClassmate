@@ -10,7 +10,7 @@ import type { CompanionState } from './api'
 import './companion-motion.css'
 
 const images = { idle, thinking, encouraging, sleepy, happy, curious }
-const labels = { idle: '今天也一起学一点。', thinking: '让我想一想…', encouraging: '慢慢来，我们换个方式。', sleepy: '休息一下，下次接着来。', happy: '又向前走了一步！', curious: '发现了一些值得探索的内容。' }
+export const companionCaptions = { idle: '今天也一起学一点。', thinking: '让我想一想…', encouraging: '慢慢来，我们换个方式。', sleepy: '休息一下，下次接着来。', happy: '又向前走了一步！', curious: '发现了一些值得探索的内容。' }
 
 const motionPreference = '(prefers-reduced-motion: reduce)'
 function subscribeToMotion(change: () => void) {
@@ -71,6 +71,6 @@ export function CompanionImage({ state }: { state: CompanionState }) {
 export function Companion({ state, caption }: { state: CompanionState; caption?: string }) {
   return <div className="companion">
     <CompanionImage state={state} />
-    <p role="status">{caption ?? labels[state]}</p>
+    <p role="status">{caption ?? companionCaptions[state]}</p>
   </div>
 }

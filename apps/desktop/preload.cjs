@@ -2,6 +2,11 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('kanshanDesktop', {
   expandPet: expanded => ipcRenderer.send('pet:expand', expanded === true),
+  onPetLayoutChanged: callback => {
+    const handler = (_event, layout) => callback(layout)
+    ipcRenderer.on('pet:layout', handler)
+    return () => ipcRenderer.removeListener('pet:layout', handler)
+  },
   openWorkspace: () => ipcRenderer.send('pet:workspace', 'workspace'),
   openQuestion: () => ipcRenderer.send('pet:workspace', 'learn'),
   closePet: () => ipcRenderer.send('pet:close'),

@@ -12,6 +12,8 @@ function workspaceOrigin() {
 
 let origin
 let pet
+let petLayout
+let petMoveTimer
 let workspace
 let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
@@ -59,27 +61,95 @@ async function load(window, url) {
   }
 }
 
-function petBounds(expanded, current) {
-  const area = current ? screen.getDisplayMatching(current).workArea : screen.getPrimaryDisplay().workArea
-  const width = Math.min(expanded ? 304 : 156, area.width)
-  const height = Math.min(expanded ? 452 : 170, area.height)
-  const right = current ? current.x + current.width : area.x + area.width - 24
-  const bottom = current ? current.y + current.height : area.y + area.height - 24
-  return {
-    width, height,
-    x: Math.max(area.x, Math.min(right - width, area.x + area.width - width)),
-    y: Math.max(area.y, Math.min(bottom - height, area.y + area.height - height)),
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(value, max))
+}
+
+function calloutBounds(figure, area, expanded) {
+  const gap = 9
+  const left = area.x + 6
+  const right = area.x + area.width - 6
+  const top = area.y + 6
+  const bottom = area.y + area.height - 6
+  const panelWidth = 300
+  const panelHeight = 312
+  const targetWidth = expanded ? panelWidth : 174
+  const targetHeight = expanded ? panelHeight : 48
+  const beforeFigure = Math.min(figure.x - gap, right)
+  const afterFigure = Math.max(figure.x + figure.width + gap, left)
+  const aboveFigure = Math.min(figure.y - gap, bottom)
+  const spaceLeft = beforeFigure - left
+  const spaceRight = right - afterFigure
+  const spaceBeside = Math.max(0, spaceLeft, spaceRight)
+  const spaceAbove = Math.max(0, aboveFigure - top)
+
+  // Pick the placement using the full panel so opening it grows from the same window edges.
+  if (spaceBeside < panelWidth && spaceAbove / panelHeight > spaceBeside / panelWidth) {
+    const width = Math.min(panelWidth, right - left)
+    const height = Math.min(targetHeight, spaceAbove)
+    const x = clamp(figure.x + Math.round((figure.width - width) / 2), left, right - width)
+    return { placement: 'above', alignBottom: true, callout: { x, y: aboveFigure - height, width, height } }
   }
+
+  const placement = spaceLeft >= spaceRight ? 'left' : 'right'
+  const width = Math.min(targetWidth, spaceBeside)
+  const x = placement === 'left' ? beforeFigure - width : afterFigure
+  const startBelow = clamp(figure.y, top, bottom)
+  const endAbove = clamp(figure.y + figure.height, top, bottom)
+  const alignBottom = bottom - startBelow < Math.min(panelHeight, endAbove - top)
+  const start = alignBottom ? top : startBelow
+  const end = alignBottom ? endAbove : bottom
+  const height = Math.min(targetHeight, end - start)
+  const y = expanded && alignBottom ? end - height : clamp(figure.y + (expanded ? 0 : 18), start, end - height)
+  return { placement, alignBottom, callout: { x, y, width, height } }
+}
+
+function arrangePet(expanded) {
+  clearTimeout(petMoveTimer)
+  const current = pet.getBounds()
+  // Read the figure's screen position from the current window, including any drag since the last layout.
+  const figure = { ...petLayout.figure, x: current.x + petLayout.figure.x, y: current.y + petLayout.figure.y }
+  const { placement, alignBottom, callout } = calloutBounds(figure, screen.getDisplayMatching(figure).workArea, expanded)
+  const x = Math.min(figure.x, callout.x)
+  const y = Math.min(figure.y, callout.y)
+  const width = Math.max(figure.x + figure.width, callout.x + callout.width) - x
+  const height = Math.max(figure.y + figure.height, callout.y + callout.height) - y
+  if (x !== current.x || y !== current.y || width !== current.width || height !== current.height) {
+    pet.setBounds({ x, y, width, height })
+  }
+
+  const bounds = pet.getBounds()
+  const inWindow = rect => ({ ...rect, x: rect.x - bounds.x, y: rect.y - bounds.y })
+  petLayout = {
+    expanded, placement, alignBottom, figure: inWindow(figure), callout: inWindow(callout),
+    width: bounds.width, height: bounds.height,
+  }
+  pet.webContents.send('pet:layout', petLayout)
 }
 
 function openPet() {
   if (pet && !pet.isDestroyed()) { pet.show(); return }
+  const area = screen.getPrimaryDisplay().workArea
+  const width = Math.min(110, area.width)
+  const height = Math.min(128, area.height)
+  petLayout = { expanded: false, figure: { x: 0, y: 0, width, height } }
   pet = makeWindow({
-    title: '刘看山', ...petBounds(false), alwaysOnTop: true, frame: false,
+    title: '桌宠', width, height,
+    x: Math.max(area.x, area.x + area.width - width - 24),
+    y: Math.max(area.y, area.y + area.height - height - 24),
+    alwaysOnTop: true, frame: false,
     transparent: true, backgroundColor: '#00000000', hasShadow: false,
     resizable: false, fullscreenable: false, maximizable: false,
   })
-  pet.on('closed', () => { pet = undefined })
+  pet.on('move', () => {
+    clearTimeout(petMoveTimer)
+    // Let the native drag finish before repositioning the bubble or panel.
+    petMoveTimer = setTimeout(() => arrangePet(petLayout.expanded), 180)
+  })
+  pet.on('closed', () => {
+    clearTimeout(petMoveTimer)
+    pet = undefined
+  })
   void load(pet, origin + '/?view=pet')
 }
 
@@ -117,7 +187,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   ipcMain.on('pet:expand', (event, expanded) => {
-    if (fromWindow(event, pet) && typeof expanded === 'boolean') pet.setBounds(petBounds(expanded, pet.getBounds()))
+    if (fromWindow(event, pet) && typeof expanded === 'boolean') arrangePet(expanded)
   })
   ipcMain.on('pet:workspace', (event, mode) => {
     if (fromWindow(event, pet) && (mode === 'learn' || mode === 'workspace')) openWorkspace(mode === 'learn')
