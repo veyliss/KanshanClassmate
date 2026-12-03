@@ -87,7 +87,7 @@ func learningMemory(input, stage string) *repository.ChatMemory {
 			return &repository.ChatMemory{Kind: "preference", Key: "teaching_style", Content: text}
 		}
 		if stage != "" && (strings.HasPrefix(text, "我") || strings.HasPrefix(text, "还是")) && trouble(text) {
-			return &repository.ChatMemory{Kind: "learning", Key: "review:" + stage, Content: "复习「" + stage + "」：" + text}
+			return &repository.ChatMemory{Kind: "learning", Content: "复习「" + stage + "」：" + text}
 		}
 	}
 	return nil

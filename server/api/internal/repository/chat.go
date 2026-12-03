@@ -196,7 +196,8 @@ func FinishReply(ctx context.Context, db *sql.DB, userID string, reply ChatMessa
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE messages SET content=?,status=?,companion_state=? WHERE id=? AND status='streaming'", reply.Content, reply.Status, reply.State, reply.ID)
+	res, err := tx.ExecContext(ctx, `UPDATE messages SET content=?,status=?,companion_state=? WHERE id=? AND status='streaming'
+		AND EXISTS (SELECT 1 FROM conversations c WHERE c.id=messages.conversation_id AND c.user_id=?)`, reply.Content, reply.Status, reply.State, reply.ID, userID)
 	if err != nil {
 		return err
 	}
@@ -204,10 +205,14 @@ func FinishReply(ctx context.Context, db *sql.DB, userID string, reply ChatMessa
 		return errors.New("reply is no longer pending")
 	}
 	if memory != nil && reply.Status == "completed" {
-		_, err = tx.ExecContext(ctx, `INSERT INTO memories(id,user_id,kind,key,content)
-		SELECT ?,u.id,?,?,? FROM users u JOIN conversations c ON c.user_id=u.id
-		JOIN messages m ON m.conversation_id=c.id WHERE m.id=? AND u.id=? AND m.sequence>u.context_after_sequence
-		ON CONFLICT(user_id,kind,key) DO UPDATE SET content=excluded.content,updated_at=CURRENT_TIMESTAMP`, rand.Text(), memory.Kind, memory.Key, memory.Content, reply.ID, userID)
+		if memory.Kind == "learning" {
+			err = saveLearningReviewMemory(ctx, tx, userID, reply.ID, memory.Content)
+		} else {
+			_, err = tx.ExecContext(ctx, `INSERT INTO memories(id,user_id,kind,key,content)
+			SELECT ?,u.id,?,?,? FROM users u JOIN conversations c ON c.user_id=u.id
+			JOIN messages m ON m.conversation_id=c.id WHERE m.id=? AND u.id=? AND m.sequence>u.context_after_sequence
+			ON CONFLICT(user_id,kind,key) DO UPDATE SET content=excluded.content,updated_at=CURRENT_TIMESTAMP`, rand.Text(), memory.Kind, memory.Key, memory.Content, reply.ID, userID)
+		}
 		if err != nil {
 			return err
 		}
@@ -224,20 +229,23 @@ type Lesson struct {
 
 func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requestID string) (Lesson, []provider.Turn, error) {
 	var lesson Lesson
+	var stepID string
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return lesson, nil, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `SELECT g.input,COALESCE(s.title,''),COALESCE(s.description,'')
+	err = tx.QueryRowContext(ctx, `SELECT g.input,COALESCE(s.title,''),COALESCE(s.description,''),COALESCE(s.id,'')
 	FROM conversations c JOIN learning_goals g ON g.id=c.goal_id
 	JOIN messages m ON m.conversation_id=c.id AND m.request_id=? AND m.role='user'
 	LEFT JOIN learning_steps s ON s.id=m.step_id AND s.goal_id=g.id
-	WHERE c.id=? AND c.user_id=?`, requestID, conversationID, userID).Scan(&lesson.Goal, &lesson.Stage, &lesson.Task)
+	WHERE c.id=? AND c.user_id=?`, requestID, conversationID, userID).Scan(&lesson.Goal, &lesson.Stage, &lesson.Task, &stepID)
 	if err != nil {
 		return lesson, nil, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT content FROM memories WHERE user_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 12", userID)
+	rows, err := tx.QueryContext(ctx, `SELECT m.content FROM memories m LEFT JOIN review_tasks r ON r.memory_id=m.id
+		WHERE m.user_id=? AND (m.kind='preference' OR r.memory_id IS NULL OR (r.step_id=? AND r.status<>'mastered'))
+		ORDER BY m.updated_at DESC,m.rowid DESC LIMIT 12`, userID, stepID)
 	if err != nil {
 		return lesson, nil, err
 	}

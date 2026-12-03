@@ -327,6 +327,75 @@ paths:
         '204': {description: 当前用户名下已无此卡片，响应体为空}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '500': {$ref: '#/components/responses/StorageError'}
+  /review-tasks:
+    get:
+      operationId: getReviewTasks
+      summary: 查看自己的薄弱点复习任务
+      description: 返回与目标和阶段关联的复习任务，pending 和 needs_practice 排在 mastered 之前。已掌握的任务仍保留在列表中，没有任务时返回空数组。
+      responses:
+        '200':
+          description: 当前用户的复习任务
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ReviewTask'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /review-tasks/{review_id}:
+    parameters:
+      - name: review_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    get:
+      operationId: getReviewTask
+      summary: 查看复习任务及其所属目标、阶段
+      responses:
+        '200':
+          description: 当前用户名下的复习任务
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewTask'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /review-tasks/{review_id}/result:
+    parameters:
+      - name: review_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    put:
+      operationId: setReviewResult
+      summary: 记录仍需练习或已经掌握
+      description: |
+        使用读取任务时的 revision 提交结果。状态实际变化时 revision 加一，并记录 UTC reviewed_at。
+        完全相同的紧邻请求重试返回 200，保留已保存的版本和时间。其他陈旧版本返回 409，需要重新读取任务。
+        复习结果独立于阶段完成与 XP，不会完成阶段或发放经验。确认阶段完成也不会修改复习结果。
+        请求体上限为 16 KiB，只接受 status、revision 字段和单个 JSON 对象。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status, revision]
+              properties:
+                status: {type: string, enum: [needs_practice, mastered]}
+                revision: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: 当前已保存的任务及其版本
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewTask'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/ReviewConflict'}
+        '500': {$ref: '#/components/responses/StorageError'}
   /memories:
     get:
       operationId: getMemories
@@ -488,6 +557,23 @@ components:
         step_id: {$ref: '#/components/schemas/Id'}
         xp_awarded: {type: integer, minimum: 0}
         completed_at: {type: string, format: date-time}
+    ReviewTask:
+      type: object
+      required: [id, goal_id, goal_title, step_id, step_title, focus, status, revision, reviewed_at]
+      properties:
+        id: {$ref: '#/components/schemas/Id', description: 对应学习记忆的标识。删除该记忆会一并移除复习任务。}
+        goal_id: {$ref: '#/components/schemas/Id'}
+        goal_title: {type: string}
+        step_id: {$ref: '#/components/schemas/Id'}
+        step_title: {type: string}
+        focus: {type: string, description: 已完成教学对话中记录的具体薄弱点。}
+        status: {type: string, enum: [pending, needs_practice, mastered]}
+        revision: {type: integer, minimum: 1, description: 当前任务版本。提交结果时携带读取到的版本。}
+        reviewed_at:
+          description: 当前复习结果的 UTC 时间，未记录时为 null。
+          oneOf:
+            - {type: string, format: date-time}
+            - {type: 'null'}
     Memory:
       type: object
       required: [id, kind, content, updated_at]
@@ -514,6 +600,9 @@ components:
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Conflict:
       description: 幂等键已用于不同输入 (idempotency_conflict)，或请求仍在执行 (in_progress)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    ReviewConflict:
+      description: 复习任务版本已变化（review_conflict），需重新读取后提交
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unavailable:
       description: 规划、模型或检索服务暂时不可用
