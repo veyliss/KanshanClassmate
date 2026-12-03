@@ -19,6 +19,7 @@ import { Icon } from './Icon'
 import { navigation, Sidebar, MobilePartnerButton, PartnerDialog, viewFromURL, type View } from './WorkspaceNavigation'
 import { Growth } from './Growth'
 import { Learn } from './Learn'
+import type { ConversationReading } from './conversationReading'
 import { Memories } from './Memories'
 import { ReviewTasks } from './ReviewTasks'
 import { restoredReviewID } from './reviewTask'
@@ -67,6 +68,7 @@ export function App() {
   const promptID = useRef(0)
   const goalInput = useRef<HTMLTextAreaElement>(null)
   const workspace = useRef<HTMLElement>(null)
+  const conversationReading = useRef(new Map<string, ConversationReading>())
   const previousView = useRef(view)
   const focusSettings = useRef(false)
   const handledGoalFocus = useRef(0)
@@ -118,6 +120,7 @@ export function App() {
     setCreating(false)
     setCompleting(false)
     pending.current = null
+    conversationReading.current = new Map()
     try {
       sessionStorage.removeItem(pendingKey)
       for (const key of Object.keys(sessionStorage)) {
@@ -358,7 +361,7 @@ export function App() {
   }
 
   function openRoadmap(id: string) {
-    selectGoal(id)
+    if (id !== goal?.id) selectGoal(id)
     navigate('roadmap')
   }
 
@@ -483,13 +486,14 @@ export function App() {
   const goalPicker = showPicker && home && goal && (home.goals.length > 1 ? (
     <label className="goal-picker"><Icon name="flag" size={15} />
       <span className="visually-hidden">当前目标</span>
+      <span className="goal-context-short" aria-hidden="true">换目标</span>
       <select value={goal.id} onChange={event => selectGoal(event.target.value)}>
         {home.goals.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select><Icon name="chevronDown" size={13} />
     </label>
   ) : (
     <button className="goal-context-link" aria-label={'查看学习路径：' + goal.title} title={goal.title} onClick={() => openRoadmap(goal.id)}>
-      <Icon name="route" size={16} /><span>{goal.title}</span><Icon name="chevronRight" size={13} />
+      <Icon name="route" size={16} /><span>{goal.title}</span><span className="goal-context-short" aria-hidden="true">路径</span><Icon name="chevronRight" size={13} />
     </button>
   ))
   const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(today)
@@ -555,10 +559,11 @@ export function App() {
               <FootprintSummary home={home} onOpen={() => navigate('growth')} />
             </div>}
             {view === 'roadmap' && (goal
-              ? <Roadmap key={goal.id} goal={goal} onLearn={beginLearning} onNew={newGoal} />
+              ? <Roadmap key={goal.id} goal={goal} initialStepID={stepID} onLearn={beginLearning} onNew={newGoal} />
               : <><div className="empty-intro"><Icon name="route" size={26} /><div><h2>第一条路径，从目标开始</h2><p>生成后，你可以在这里选择阶段、查看进度。</p></div></div>{goalForm}</>)}
             {view === 'learn' && (goal && step
-              ? <Learn key={goal.conversation_id} onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
+              ? <Learn key={goal.conversation_id} readingPositions={conversationReading.current}
+                onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
                 reviewID={reviewID} onExitReview={() => { navigationVersion.current += 1; setReviewID(null) }}
                 headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
                 headerActions={goalPicker} goal={goal} step={step} onState={next => { if (renderedSession === getSessionRevision()) setState(next) }} onUnauthorized={recoverSession}

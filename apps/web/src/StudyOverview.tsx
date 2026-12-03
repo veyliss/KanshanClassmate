@@ -39,11 +39,12 @@ export function FootprintSummary({ home, onOpen }: { home: Home; onOpen: () => v
   </section>
 }
 
-export function Roadmap({ goal, onLearn, onNew }: {
-  goal: Goal; onLearn: (id: string) => void; onNew: () => void
+export function Roadmap({ goal, initialStepID, onLearn, onNew }: {
+  goal: Goal; initialStepID: string | null; onLearn: (id: string) => void; onNew: () => void
 }) {
   const next = goal.steps.find(item => !item.completed)
-  const [expanded, setExpanded] = useState<string | null>(next?.id || goal.steps[0]?.id || null)
+  const [expanded, setExpanded] = useState<string | null>(() =>
+    goal.steps.find(item => item.id === initialStepID)?.id || next?.id || goal.steps[0]?.id || null)
   return <section className="roadmap-view">
     <div className="path-overview">
       <div className="path-overview-copy">

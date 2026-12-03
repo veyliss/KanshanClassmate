@@ -9,9 +9,10 @@ import { Sources } from './Sources'
 import { KnowledgeCards, useKnowledgeCards } from './KnowledgeCards'
 import { LearningReview } from './LearningReview'
 import { draftWithReviewQuestion } from './reviewTask'
+import { captureReadingPosition, restoreReadingPosition, type ConversationReading } from './conversationReading'
 import './learn.css'
 
-type Props = { onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string }; reviewID?: string | null; onExitReview: () => void; onRestCommitted: () => void }
+type Props = { readingPositions: Map<string, ConversationReading>; onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string }; reviewID?: string | null; onExitReview: () => void; onRestCommitted: () => void }
 const states = new Set<CompanionState>(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 // Models sometimes include the ordinal in a generated title. The stage track supplies it here.
 function stageTitle(title: string) {
@@ -22,12 +23,14 @@ function readDraft(key: string) {
   try { return sessionStorage.getItem(key) || '' } catch { return '' }
 }
 
-export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview, onRestCommitted }: Props) {
+export function Learn({ readingPositions, onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview, onRestCommitted }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const [messages, setMessages] = useState<Message[]>([])
-  const draftKey = `kanshan.draft.${goal.conversation_id}.${step.id}`
+  const readingScope = `${goal.conversation_id}.${step.id}`
+  const draftKey = `kanshan.draft.${readingScope}`
   const [draft, setDraft] = useState(() => readDraft(draftKey))
-  const [allSteps, setAllSteps] = useState(false)
+  const [filter, setFilter] = useState<{ scope: string; allSteps: boolean }>()
+  const allSteps = filter?.scope === readingScope ? filter.allSteps : readingPositions.get(readingScope)?.allSteps ?? false
   const [stageOpen, setStageOpen] = useState(false)
   const [titleClipped, setTitleClipped] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -42,6 +45,8 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
   const stream = useRef<AbortController | null>(null)
   const historyRecovery = useRef<AbortController | null>(null)
   const conversation = useRef<HTMLDivElement>(null)
+  const transcript = useRef<HTMLDivElement>(null)
+  const restoredReading = useRef<string | null>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const headingText = useRef<HTMLSpanElement>(null)
   const followReply = useRef(true)
@@ -72,10 +77,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
     lastSuggestion.current = ''
     entrance.current = null
     setDraft(readDraft(draftKey))
-    setAllSteps(false)
     setStageOpen(false)
-    followReply.current = true
-    setShowLatest(false)
   }, [draftKey])
 
   useEffect(() => {
@@ -103,10 +105,23 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
     prefill(promptRequest.text)
   }, [loading, promptRequest])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = conversation.current
-    if (container && followReply.current) container.scrollTop = container.scrollHeight
-  }, [messages, loading, allSteps, step.id])
+    if (!container || !transcript.current) {
+      restoredReading.current = null
+      setShowLatest(false)
+      return
+    }
+    if (restoredReading.current !== readingScope) {
+      restoredReading.current = readingScope
+      const position = readingPositions.get(readingScope)?.position
+      if (position) restoreReadingPosition(container, position)
+      else container.scrollTop = container.scrollHeight
+      updateScrollMode(container)
+    } else if (followReply.current) {
+      container.scrollTop = container.scrollHeight
+    }
+  }, [messages, loading, allSteps, readingScope, readingPositions])
 
   // Only the locally submitted turn gets an entrance. Its DOM identity survives SSE metadata and retries.
   useLayoutEffect(() => {
@@ -142,9 +157,31 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
     composerInput.current?.focus({ preventScroll: true })
   }
 
-  function scrollToLatest() {
+  function updateScrollMode(container: HTMLElement) {
+    const distance = container.scrollHeight - container.scrollTop - container.clientHeight
+    followReply.current = distance < 80
+    setShowLatest(!followReply.current)
+    return distance
+  }
+
+  function rememberReading(container: HTMLElement) {
+    const content = transcript.current
+    if (!content || restoredReading.current !== readingScope) return
+    const distance = updateScrollMode(container)
+    readingPositions.set(readingScope, {
+      allSteps,
+      position: distance <= 1 ? null : captureReadingPosition(container, content),
+    })
+  }
+
+  function followLatest(showAll = allSteps) {
+    readingPositions.set(readingScope, { allSteps: showAll, position: null })
     followReply.current = true
     setShowLatest(false)
+  }
+
+  function scrollToLatest() {
+    followLatest()
     const container = conversation.current
     if (container) container.scrollTop = container.scrollHeight
   }
@@ -157,8 +194,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
     const controller = new AbortController()
     stream.current = controller
     entrance.current = { request: requestID, scope: draftKey, question: !retry }
-    followReply.current = true
-    setShowLatest(false)
+    followLatest()
     setActiveRequest(requestID); setError(''); onState('thinking')
     if (!retry && text === draft.trim()) updateDraft('')
     const now = new Date().toISOString()
@@ -246,10 +282,10 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
   }
 
   function filterConversation(showAll: boolean) {
+    if (showAll === allSteps) return
     entrance.current = null
-    followReply.current = true
-    setShowLatest(false)
-    setAllSteps(showAll)
+    followLatest(showAll)
+    setFilter({ scope: readingScope, allSteps: showAll })
   }
 
   function addReviewQuestion() {
@@ -275,7 +311,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
             <button type="button" aria-expanded={stageOpen} aria-controls="learning-stage-details"
               title={`阶段详情 · ${stage}`} onClick={() => {
                 const label = headingText.current
-                setTitleClipped(!!label && label.scrollWidth > label.clientWidth)
+                setTitleClipped(!!label && (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight))
                 setStageOpen(!stageOpen)
               }}>
               <span ref={headingText}>{stage}</span><Icon name="chevronDown" size={15} />
@@ -321,13 +357,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
           aria-live="polite"
           aria-relevant="additions"
           tabIndex={0}
-          onScroll={() => {
-            const container = conversation.current
-            if (!container) return
-            const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80
-            followReply.current = nearBottom
-            setShowLatest(!nearBottom)
-          }}
+          onScroll={event => rememberReading(event.currentTarget)}
         >
           {loading ? (
             <p className="learning-space-empty" role="status">正在读取学习对话…</p>
@@ -341,7 +371,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
               {hasOtherSteps && !allSteps && <button type="button" className="text-button" onClick={() => filterConversation(true)}>查看全部阶段的对话</button>}
             </div>
           ) : (
-            <div className="learning-space-transcript">
+            <div className="learning-space-transcript" ref={transcript}>
               {displayedMessages.map((message, index) => {
                 const assistant = message.role === 'assistant'
                 const card = assistant && knowledge.cards.find(item => item.message_id === message.id)
