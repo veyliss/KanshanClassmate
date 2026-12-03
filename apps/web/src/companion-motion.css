@@ -13,6 +13,13 @@
 @media (prefers-reduced-motion: no-preference) {
   .companion-motion .pose-incoming { animation: kanshan-arrive 150ms ease-out both; }
   .companion-motion .pose-outgoing { animation: kanshan-leave 150ms ease-in both; }
+  .companion-motion[data-hopping] { animation: kanshan-hop 680ms ease-in-out both; transform-origin: 50% 96%; }
 }
 @keyframes kanshan-arrive { from { opacity: 0; } to { opacity: 1; } }
 @keyframes kanshan-leave { from { opacity: 1; } to { opacity: 0; } }
+@keyframes kanshan-hop {
+  0%, 100% { transform: none; }
+  17% { transform: scale(1.045, .94); }
+  46% { transform: translateY(-11%) scale(.99, 1.025); }
+  75% { transform: scale(1.035, .96); }
+}

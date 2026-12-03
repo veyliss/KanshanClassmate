@@ -7,10 +7,36 @@ import happy from '../../../assets/liu-kanshan/animations/dribble.gif'
 import curious from '../../../assets/liu-kanshan/animations/sway.gif'
 import idleStill from '../../../assets/liu-kanshan/animations/idle-still.png'
 import sleepyStill from '../../../assets/liu-kanshan/animations/sleeping-still.png'
+import greetingWave from '../../../assets/liu-kanshan/animations/greeting-wave.gif'
+import lookAround from '../../../assets/liu-kanshan/animations/look-around.gif'
+import wakeUp from '../../../assets/liu-kanshan/animations/wake-up.gif'
 import type { CompanionState } from './api'
 import './companion-motion.css'
 
 const images = { idle, thinking, encouraging, sleepy, happy, curious }
+const gestureClips = {
+  wave: { src: greetingWave, duration: 2440 },
+  peek: { src: lookAround, duration: 1050 },
+  wake: { src: wakeUp, duration: 900 },
+}
+const gestureBlobs = new Map<string, Promise<Blob>>()
+
+function loadGestureBlob(src: string): Promise<Blob> {
+  const cached = gestureBlobs.get(src)
+  if (cached) return cached
+  const pending = fetch(src).then(response => {
+    if (!response.ok) throw new Error('Unable to read gesture image')
+    return response.blob()
+  }).catch(cause => {
+    gestureBlobs.delete(src)
+    throw cause
+  })
+  gestureBlobs.set(src, pending)
+  return pending
+}
+
+export type CompanionGesture = keyof typeof gestureClips | 'hop'
+export type GesturePlayback = { kind: CompanionGesture; id: number }
 export const companionCaptions = { idle: '今天也一起学一点。', thinking: '让我想一想…', encouraging: '慢慢来，我们换个方式。', sleepy: '休息一下，下次接着来。', happy: '又向前走了一步！', curious: '发现了一些值得探索的内容。' }
 
 const motionPreference = '(prefers-reduced-motion: reduce)'
@@ -23,19 +49,41 @@ const prefersStill = () => window.matchMedia(motionPreference).matches
 
 type Poses = { current: string; previous?: string }
 
-export function CompanionImage({ state }: { state: CompanionState }) {
+export function CompanionImage({ state, gesture, onGestureEnd }: {
+  state: CompanionState
+  gesture?: GesturePlayback
+  onGestureEnd?: (gesture: GesturePlayback) => void
+}) {
   const reduced = useSyncExternalStore(subscribeToMotion, prefersStill, () => true)
   const still = state === 'sleepy' ? sleepyStill : idleStill
   const [poses, setPoses] = useState<Poses>({ current: still })
+  const clip = gesture && gesture.kind !== 'hop' ? gestureClips[gesture.kind] : undefined
+  const source = clip?.src ?? images[state]
+  const settleToIdle = !gesture && (state === 'happy' || state === 'encouraging')
 
   useEffect(() => {
-    if (reduced) {
+    if (reduced || gesture?.kind === 'hop') {
       setPoses({ current: still })
+      if (reduced && gesture && onGestureEnd) {
+        const settle = setTimeout(() => onGestureEnd(gesture), 1200)
+        return () => clearTimeout(settle)
+      }
       return
     }
     let current = true
     let settle: ReturnType<typeof setTimeout>
+    let playbackURL: string | undefined
     async function show(src: string) {
+      if (clip) {
+        try {
+          const blob = await loadGestureBlob(src)
+          if (!current) return
+          // Give the cached GIF bytes a fresh image resource for each playback.
+          playbackURL = URL.createObjectURL(blob)
+          src = playbackURL
+        } catch { src = still }
+      }
+      if (!current) return
       const image = new Image()
       image.src = src
       try { await image.decode() } catch { src = still }
@@ -43,14 +91,22 @@ export function CompanionImage({ state }: { state: CompanionState }) {
     }
     // Coalesce brief stream state updates before fetching another animation.
     const start = setTimeout(async () => {
-      await show(images[state])
-      if (current && (state === 'happy' || state === 'encouraging')) {
+      await show(source)
+      if (!current) return
+      if (clip && gesture && onGestureEnd) {
+        settle = setTimeout(() => onGestureEnd(gesture), clip.duration)
+      } else if (settleToIdle) {
         // The original dribble and wave each return to the standing pose after 80 frames at 20 fps.
         settle = setTimeout(() => { void show(idle) }, 4000)
       }
-    }, 85)
-    return () => { current = false; clearTimeout(start); clearTimeout(settle) }
-  }, [state, reduced, still])
+    }, clip ? 0 : 85)
+    return () => {
+      current = false
+      clearTimeout(start)
+      clearTimeout(settle)
+      if (playbackURL) URL.revokeObjectURL(playbackURL)
+    }
+  }, [clip, gesture, onGestureEnd, reduced, settleToIdle, source, still])
 
   useEffect(() => {
     if (!poses.previous) return
@@ -58,8 +114,11 @@ export function CompanionImage({ state }: { state: CompanionState }) {
     return () => clearTimeout(cleanup)
   }, [poses])
 
-  const frames = reduced ? [still] : poses.previous ? [poses.previous, poses.current] : [poses.current]
-  return <span className="companion-motion">
+  const hopping = !reduced && gesture?.kind === 'hop'
+  const frames = reduced || hopping ? [still] : poses.previous ? [poses.previous, poses.current] : [poses.current]
+  return <span key={hopping ? gesture.id : undefined} className="companion-motion" data-hopping={hopping || undefined} onAnimationEnd={event => {
+    if (hopping && event.target === event.currentTarget) onGestureEnd?.(gesture)
+  }}>
     {frames.map((src, index) => {
       const outgoing = frames.length === 2 && index === 0
       return <picture key={src} aria-hidden={outgoing || undefined}

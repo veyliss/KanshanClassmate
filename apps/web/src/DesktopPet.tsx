@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, ensureSession, errorMessage, getSessionRevision, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
-import { CompanionImage, companionCaptions } from './Companion'
+import { CompanionImage, companionCaptions, type CompanionGesture, type GesturePlayback } from './Companion'
 import { Icon } from './Icon'
 import { companionDisplayState, useCompanion } from './useCompanion'
 import './pet.css'
@@ -16,6 +16,9 @@ type PetLayout = {
   width: number
   height: number
 }
+
+const interactions = ['wave', 'peek', 'hop'] as const
+const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', wake: '醒来啦。' }
 
 declare global {
   interface Window {
@@ -50,6 +53,7 @@ export function DesktopPet() {
   const [webExpanded, setWebExpanded] = useState(false)
   const [layout, setLayout] = useState<PetLayout | null>(null)
   const [state, setState] = useState<CompanionState>('idle')
+  const [gesture, setGesture] = useState<GesturePlayback>()
   const [home, setHome] = useState<Home | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -57,6 +61,9 @@ export function DesktopPet() {
   const toggleButton = useRef<HTMLButtonElement>(null)
   const retryButton = useRef<HTMLButtonElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
+  const nextInteraction = useRef(0)
+  const nextPlaybackID = useRef(0)
+  const wasResting = useRef(false)
   const desktop = window.kanshanDesktop
   const hasNativeLayout = Boolean(desktop?.onPetLayoutChanged)
   const expanded = layout?.expanded ?? webExpanded
@@ -64,6 +71,23 @@ export function DesktopPet() {
   const companion = useCompanion({ active: true, greetingEligible: true, onUnauthorized: recoverSession })
   const { settings, greeting } = companion
   const displayState = companionDisplayState(state, settings)
+  const resting = settings?.resting
+  const activeGesture = displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ? undefined : gesture
+  const playGesture = useCallback((kind: CompanionGesture) => {
+    setGesture({ kind, id: nextPlaybackID.current++ })
+  }, [])
+  const finishGesture = useCallback((finished: GesturePlayback) => {
+    setGesture(current => current?.id === finished.id ? undefined : current)
+  }, [])
+
+  useEffect(() => {
+    if (gesture && !activeGesture) finishGesture(gesture)
+  }, [activeGesture, finishGesture, gesture])
+
+  useEffect(() => {
+    if (wasResting.current && resting === false) playGesture('wake')
+    wasResting.current = resting === true
+  }, [resting, playGesture])
 
   useLayoutEffect(() => {
     document.documentElement.classList.add('pet-window')
@@ -118,6 +142,12 @@ export function DesktopPet() {
     setPanelOpen(false)
   }
 
+  function playInteraction() {
+    const index = nextInteraction.current
+    playGesture(interactions[index])
+    nextInteraction.current = (index + 1) % interactions.length
+  }
+
   const goal = home?.goals.find(item => item.id === home.current_goal_id)
   const step = goal?.steps.find(item => item.id === home?.current_step_id)
   const title = error ? '学习进度暂不可用' : goal?.title || (home ? '还没有学习目标' : '正在读取学习进度…')
@@ -147,7 +177,7 @@ export function DesktopPet() {
         <button type="button" className="pet-toggle" ref={toggleButton}
           aria-label={expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
           aria-controls={expanded ? 'pet-panel' : undefined} onClick={() => setPanelOpen(!expanded)}>
-          <CompanionImage state={displayState} />
+          <CompanionImage state={displayState} gesture={activeGesture} onGestureEnd={finishGesture} />
         </button>
         {desktop && <div className="pet-grip" title="拖动这里移动桌宠" aria-hidden="true" />}
       </div>
@@ -190,6 +220,10 @@ export function DesktopPet() {
                   onClick={() => void companion.update({ resting: !settings.resting })}>
                   {settings.resting ? '我休息好了' : '歇一会儿'}
                 </button>
+                <button className="pet-interact" type="button" onClick={playInteraction}
+                  disabled={companion.saving || displayState === 'sleepy' || displayState === 'thinking'}>
+                  <Icon name="sparkles" size={13} />互动一下
+                </button>
               </>}
               {companion.loading && <p role="status">正在读取陪伴设置…</p>}
               {companion.error && <>
@@ -201,6 +235,7 @@ export function DesktopPet() {
           </section>
         ) : <p className="pet-caption" role="status">{caption}</p>}
       </div>
+      <p className="visually-hidden" role="status">{activeGesture ? gestureMessages[activeGesture.kind] : ''}</p>
     </main>
   )
 }

@@ -87,12 +87,14 @@ html.pet-window, .pet-window body, .pet-window #root {
   border-top: 1px solid #d2ddce;
 }
 .pet-toggles, .pet-toggles label { display: flex; align-items: center; gap: 6px; }
-.pet-toggles { flex-wrap: wrap; gap: 6px 10px; color: var(--ink); font-size: 11px; }
+.pet-toggles { flex-basis: 100%; flex-wrap: wrap; gap: 6px 10px; color: var(--ink); font-size: 11px; }
 .pet-toggles input { margin: 0; accent-color: var(--accent); }
-.desk-pet .pet-rest {
+.desk-pet .pet-rest, .desk-pet .pet-interact {
+  display: inline-flex; align-items: center; gap: 5px;
   min-height: 27px; padding: 3px 7px; border: 1px solid #c8d5c5; border-radius: 7px; background: #f7f9f3;
   color: var(--ink); font-size: 11px;
 }
+.desk-pet .pet-interact { color: var(--accent); }
 .pet-settings p { flex-basis: 100%; color: var(--muted); }
 .desk-pet .pet-close, .desk-pet .pet-retry { padding: 3px 5px; min-height: 25px; border: 0; border-radius: 5px; background: transparent; font-size: 11px; }
 .desk-pet .pet-close { position: absolute; top: 10px; right: 10px; color: var(--muted); }
