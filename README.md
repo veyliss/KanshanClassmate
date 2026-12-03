@@ -1,8 +1,8 @@
 # 看山同学
 
-一个能接续上次学习的 AI 伙伴。用户在 Web 学习空间建立目标，结合真实知乎来源学完一个阶段，下次打开时，看山记得上次学到哪里。Electron 桌面端复用同一套界面。
+一个能接续上次学习的 AI 伙伴。用户在 Web 学习空间建立目标，看山结合检索到的资料讲解，下次打开时接续上次的学习进度。Electron 桌面端复用同一套界面。
 
-**学习闭环已完成本地验收。** Web 支持创建 3～5 阶段的目标、流式教学、知乎原文来源、学习进度、XP 和记忆管理。Electron 提供透明置顶桌宠、拖拽及快捷面板。模型和知乎适配器已实现，本地端到端验收使用隔离的测试上游，真实调用待配置服务端凭证。所有开发任务与验收状态统一保存在 [plans](plans/README.md)。
+**学习闭环已完成本地验收。** Web 支持创建 3～5 阶段的目标、流式教学、原文来源、学习进度、XP 和记忆管理。Electron 提供透明置顶桌宠、拖拽及快捷面板。本地端到端验收使用隔离的测试上游，真实服务留待联调。[本地开发计划](plans/README.md)
 
 ## 本地启动
 
@@ -49,7 +49,7 @@ LEARNING_DATA_SOURCE="$PWD/server/api/data/compose" docker compose up --build -d
 
 ### 模型与知乎配置
 
-知乎开放平台的内容接口用于检索知识来源，Access Secret 配置到本机 `.env` 的 `ZHIHU_ACCESS_SECRET`。当前实现接入知乎搜索，认证方式见 [官方授权手册](https://developer.zhihu.com/docs?key=authorization)。
+教学优先使用知乎站内搜索，资料不足或需要官方文档时补搜全网。参考资料按原文域名标记来源。将知乎 Access Secret 配置到本机 `.env` 的 `ZHIHU_ACCESS_SECRET`。[官方授权手册](https://developer.zhihu.com/docs?key=authorization)
 
 直答、知识库、PDF/PPT 等能力已封装为可配置的 [知乎工具模块](docs/ZHIHU-TOOLS.md)，提供 16 个命令入口。配置检查与工具列表可运行 `npm run zhihu:tools -- -env-file ../../.env list`。
 
