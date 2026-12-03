@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { api, ensureSession, errorMessage, getSessionRevision, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
 import { CompanionImage, companionCaptions, type CompanionGesture, type GesturePlayback } from './Companion'
@@ -15,7 +17,9 @@ type PetLayout = {
   callout: PetRect
   width: number
   height: number
+  panelRevision?: number
 }
+type PanelHost = { popup: Window; body: HTMLElement; stylesReady: Promise<void[]> }
 
 const interactions = ['wave', 'peek', 'hop'] as const
 const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', wake: '醒来啦。' }
@@ -24,6 +28,7 @@ declare global {
   interface Window {
     kanshanDesktop?: {
       expandPet(expanded: boolean): void
+      showPetPanel?(revision: number): void
       onPetLayoutChanged?(callback: (layout: PetLayout) => void): () => void
       openWorkspace(): void
       openQuestion(): void
@@ -33,6 +38,26 @@ declare global {
       onQuestionRequested(callback: () => void): () => void
     }
   }
+}
+
+function openPanelHost(): PanelHost | null {
+  const popup = window.open('about:blank', 'kanshan-pet-panel')
+  if (!popup?.document.body) return null
+  const target = popup.document
+  target.head.replaceChildren()
+  target.title = '桌宠快捷面板'
+  target.documentElement.lang = document.documentElement.lang
+  target.documentElement.classList.add('pet-window')
+
+  const links = Array.from(document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
+  const stylesReady = Promise.all(links.map(source => new Promise<void>(resolve => {
+    const link = target.importNode(source, true)
+    link.href = source.href
+    link.addEventListener('load', () => resolve(), { once: true })
+    link.addEventListener('error', () => resolve(), { once: true })
+    target.head.append(link)
+  })))
+  return { popup, body: target.body, stylesReady }
 }
 
 async function loadHome() {
@@ -52,6 +77,7 @@ async function loadHome() {
 export function DesktopPet() {
   const [webExpanded, setWebExpanded] = useState(false)
   const [layout, setLayout] = useState<PetLayout | null>(null)
+  const [panelHost, setPanelHost] = useState<PanelHost | null>(null)
   const [state, setState] = useState<CompanionState>('idle')
   const [gesture, setGesture] = useState<GesturePlayback>()
   const [home, setHome] = useState<Home | null>(null)
@@ -104,6 +130,43 @@ export function DesktopPet() {
     }
   }, [desktop])
 
+  useLayoutEffect(() => {
+    if (!panelHost) return
+    const { popup, body } = panelHost
+    const target = body.ownerDocument
+    function copyInlineStyles() {
+      if (popup.closed) return
+      for (const style of target.head.querySelectorAll('style[data-pet-panel]')) style.remove()
+      for (const source of document.head.querySelectorAll('style')) {
+        const style = target.importNode(source, true)
+        style.dataset.petPanel = ''
+        target.head.append(style)
+      }
+    }
+    copyInlineStyles()
+    const observer = new MutationObserver(copyInlineStyles)
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
+  }, [panelHost])
+
+  const panelRevision = layout?.panelRevision
+  useLayoutEffect(() => {
+    if (!panelHost || panelRevision === undefined) return
+    let cancelled = false
+    let frame = 0
+    void panelHost.stylesReady.then(() => {
+      if (cancelled || panelHost.popup.closed) return
+      // The portal has committed. Let its styles and layout settle before revealing the native window.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => desktop?.showPetPanel?.(panelRevision))
+      })
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [desktop, panelHost, panelRevision])
+
   useEffect(() => {
     if (!expanded) return
     let revision = 0
@@ -112,7 +175,7 @@ export function DesktopPet() {
       setRefreshing(true)
       void loadHome().then(({ home, session }) => {
         if (request !== revision || session !== getSessionRevision()) return
-        if (retryButton.current && document.activeElement === retryButton.current) {
+        if (retryButton.current && retryButton.current.ownerDocument.activeElement === retryButton.current) {
           openButton.current?.focus({ preventScroll: true })
         }
         setHome(home)
@@ -132,6 +195,9 @@ export function DesktopPet() {
   }, [expanded, retry])
 
   function setPanelOpen(next: boolean) {
+    if (next && desktop?.showPetPanel && (!panelHost || panelHost.popup.closed)) {
+      setPanelHost(openPanelHost())
+    }
     desktop?.expandPet(next)
     if (!hasNativeLayout) setWebExpanded(next)
   }
@@ -146,6 +212,14 @@ export function DesktopPet() {
     const index = nextInteraction.current
     playGesture(interactions[index])
     nextInteraction.current = (index + 1) % interactions.length
+  }
+
+  function renderPanel(content: ReactNode) {
+    if (!panelHost || panelRevision === undefined || panelHost.popup.closed) return content
+    return createPortal(
+      <div className="desk-pet pet-panel-window" data-placement={layout?.placement}>{content}</div>,
+      panelHost.body,
+    )
   }
 
   const goal = home?.goals.find(item => item.id === home.current_goal_id)
@@ -176,13 +250,13 @@ export function DesktopPet() {
       <div className="pet-figure" style={figureStyle}>
         <button type="button" className="pet-toggle" ref={toggleButton}
           aria-label={expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
-          aria-controls={expanded ? 'pet-panel' : undefined} onClick={() => setPanelOpen(!expanded)}>
+          aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={() => setPanelOpen(!expanded)}>
           <CompanionImage state={displayState} gesture={activeGesture} onGestureEnd={finishGesture} />
         </button>
         {desktop && <div className="pet-grip" title="拖动这里移动桌宠" aria-hidden="true" />}
       </div>
       <div className="pet-callout" style={callout ? { left: callout.x, top: callout.y, width: callout.width, height: callout.height } : undefined}>
-        {expanded ? (
+        {expanded ? renderPanel(
           <section className="pet-panel" id="pet-panel" aria-label="学习快捷面板">
             <div className="pet-task" role="status">
               <span className="pet-context"><Icon name="flag" size={13} />当前目标</span>

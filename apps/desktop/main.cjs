@@ -12,11 +12,14 @@ function workspaceOrigin() {
 
 let origin
 let pet
+let petPanel
 let petLayout
+let panelRevision = 0
 let petMoveTimer
 let workspace
 let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
+const petPanelName = 'kanshan-pet-panel'
 
 function allowSource(value) {
   if (!URL.canParse(value)) return false
@@ -41,7 +44,17 @@ function makeWindow(options) {
   }
   window.webContents.on('will-frame-navigate', preventNavigation)
   window.webContents.on('will-redirect', preventNavigation)
-  window.webContents.setWindowOpenHandler(({url}) => {
+  window.webContents.setWindowOpenHandler(({url, frameName}) => {
+    if (window === pet && !petPanel && url === 'about:blank' && frameName === petPanelName) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          parent: window, show: false, width: 300, height: 312, skipTaskbar: true, alwaysOnTop: true,
+          frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+          resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+        },
+      }
+    }
     if (allowSource(url)) void shell.openExternal(url).catch(() => {
       if (!window.isDestroyed()) dialog.showErrorBox('原文打开失败', '请检查系统默认浏览器设置。')
     })
@@ -83,7 +96,7 @@ function calloutBounds(figure, area, expanded) {
   const spaceBeside = Math.max(0, spaceLeft, spaceRight)
   const spaceAbove = Math.max(0, aboveFigure - top)
 
-  // Pick the placement using the full panel so opening it grows from the same window edges.
+  // Pick the placement using the full panel so the bubble and panel appear on the same side.
   if (spaceBeside < panelWidth && spaceAbove / panelHeight > spaceBeside / panelWidth) {
     const width = Math.min(panelWidth, right - left)
     const height = Math.min(targetHeight, spaceAbove)
@@ -104,18 +117,33 @@ function calloutBounds(figure, area, expanded) {
   return { placement, alignBottom, callout: { x, y, width, height } }
 }
 
+function setBoundsIfChanged(window, bounds) {
+  const current = window.getBounds()
+  if (bounds.x !== current.x || bounds.y !== current.y || bounds.width !== current.width || bounds.height !== current.height) {
+    window.setBounds(bounds)
+  }
+}
+
 function arrangePet(expanded) {
   clearTimeout(petMoveTimer)
   const current = pet.getBounds()
   // Read the figure's screen position from the current window, including any drag since the last layout.
   const figure = { ...petLayout.figure, x: current.x + petLayout.figure.x, y: current.y + petLayout.figure.y }
-  const { placement, alignBottom, callout } = calloutBounds(figure, screen.getDisplayMatching(figure).workArea, expanded)
+  const area = screen.getDisplayMatching(figure).workArea
+  const { placement, alignBottom, callout } = calloutBounds(figure, area, expanded && !petPanel)
   const x = Math.min(figure.x, callout.x)
   const y = Math.min(figure.y, callout.y)
   const width = Math.max(figure.x + figure.width, callout.x + callout.width) - x
   const height = Math.max(figure.y + figure.height, callout.y + callout.height) - y
-  if (x !== current.x || y !== current.y || width !== current.width || height !== current.height) {
-    pet.setBounds({ x, y, width, height })
+  setBoundsIfChanged(pet, { x, y, width, height })
+
+  if (petPanel) {
+    setBoundsIfChanged(petPanel, calloutBounds(figure, area, true).callout)
+    if (!expanded && petPanel.isVisible()) {
+      const returnFocus = petPanel.isFocused()
+      petPanel.hide()
+      if (returnFocus) pet.focus()
+    }
   }
 
   const bounds = pet.getBounds()
@@ -123,8 +151,29 @@ function arrangePet(expanded) {
   petLayout = {
     expanded, placement, alignBottom, figure: inWindow(figure), callout: inWindow(callout),
     width: bounds.width, height: bounds.height,
+    panelRevision: expanded && petPanel ? ++panelRevision : undefined,
   }
   pet.webContents.send('pet:layout', petLayout)
+}
+
+function registerPetPanel(window, { frameName, url }) {
+  if (frameName !== petPanelName || url !== 'about:blank') return
+  petPanel = window
+  const denyNavigation = event => event.preventDefault()
+  window.webContents.on('will-frame-navigate', denyNavigation)
+  window.webContents.on('will-redirect', denyNavigation)
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.on('closed', () => {
+    if (petPanel !== window) return
+    petPanel = undefined
+    if (pet && !pet.isDestroyed() && petLayout.expanded) arrangePet(false)
+  })
+}
+
+function destroyPetPanel() {
+  const window = petPanel
+  petPanel = undefined
+  if (window && !window.isDestroyed()) window.destroy()
 }
 
 function openPet() {
@@ -141,6 +190,10 @@ function openPet() {
     transparent: true, backgroundColor: '#00000000', hasShadow: false,
     resizable: false, fullscreenable: false, maximizable: false,
   })
+  pet.webContents.on('did-create-window', registerPetPanel)
+  pet.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) destroyPetPanel()
+  })
   pet.on('move', () => {
     clearTimeout(petMoveTimer)
     // Let the native drag finish before repositioning the bubble or panel.
@@ -149,6 +202,7 @@ function openPet() {
   pet.on('closed', () => {
     clearTimeout(petMoveTimer)
     pet = undefined
+    destroyPetPanel()
   })
   void load(pet, origin + '/?view=pet')
 }
@@ -188,6 +242,11 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(() => false)
   ipcMain.on('pet:expand', (event, expanded) => {
     if (fromWindow(event, pet) && typeof expanded === 'boolean') arrangePet(expanded)
+  })
+  ipcMain.on('pet:show-panel', (event, revision) => {
+    if (fromWindow(event, pet) && petPanel && petLayout.expanded && petLayout.panelRevision === revision && !petPanel.isVisible()) {
+      petPanel.show()
+    }
   })
   ipcMain.on('pet:workspace', (event, mode) => {
     if (fromWindow(event, pet) && (mode === 'learn' || mode === 'workspace')) openWorkspace(mode === 'learn')

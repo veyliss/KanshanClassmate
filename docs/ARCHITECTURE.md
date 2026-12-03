@@ -27,7 +27,7 @@ flowchart LR
 ### 代码按变化原因组织
 
 - `apps/web/` 按产品页面开发，使用 React、TypeScript 和局部 CSS。角色、来源、输入区和阶段概览各自复用组件，SSE 读取集中在 `stream.ts`。Markdown 使用 GFM 并跳过原始 HTML，流程图仅从符合格式与长度约束的纯文本渲染。
-- `apps/desktop/` 负责 Electron 入口和窗口管理。主进程同步学习窗口上报的临时动作，关闭学习窗口时将动作重置为待机。桌宠重开时从 API 恢复持久休息状态。快捷面板和学习空间共用 Electron 的会话 Cookie，独立浏览器使用自己的 Cookie 存储。
+- `apps/desktop/` 负责 Electron 入口和窗口管理。快捷面板在独立的原生窗口中呈现，展开和收起时角色窗口保持固定尺寸。主进程同步学习窗口上报的临时动作，关闭学习窗口时将动作重置为待机。桌宠重开时从 API 恢复持久休息状态。快捷面板和学习空间共用 Electron 的会话 Cookie，独立浏览器使用自己的 Cookie 存储。
 - `server/api/cmd/api/` 装配配置、数据库和路由。`internal/` 下的业务实现随功能落地。HTTP 层解析会话、请求和响应；规划、教学、陪伴和记忆逻辑在同一个应用服务内编排；知乎、LLM 和 SQLite 各自封装外部协议。外部 HTTP 调用在数据库事务之外执行。
 - `packages/shared/` 存放跨语言契约。Go 的数据库行、内部提示词、服务端密钥都留在后端。
 - 两端复用 [刘看山动作与静帧](../assets/liu-kanshan/animations/)，角色的三视图与两张侧身照放在 [参考图目录](../assets/liu-kanshan/reference/)。`skills/zhihu/` 是随项目提供的接入指南。`deploy/` 与根目录的 Compose 文件负责本地同源部署。
