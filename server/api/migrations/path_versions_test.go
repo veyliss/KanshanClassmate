@@ -63,7 +63,7 @@ func TestVersionSevenPreservesAllStageReferencesAndSeedsMembership(t *testing.T)
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	assertPathMigrationForeignKeys(t, db, 9)
+	assertPathMigrationForeignKeys(t, db, 12)
 	var version, steps, members, xp int
 	if err := db.QueryRowContext(ctx, `SELECT path_version,(SELECT COUNT(*) FROM learning_steps),
 		(SELECT COUNT(*) FROM path_version_steps WHERE goal_id='goal' AND version=1),
@@ -119,7 +119,7 @@ func TestVersionSevenPreservesAllStageReferencesAndSeedsMembership(t *testing.T)
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	assertPathMigrationForeignKeys(t, db, 9)
+	assertPathMigrationForeignKeys(t, db, 12)
 	if _, err := db.ExecContext(ctx, "INSERT INTO learning_records(step_id,xp_awarded) VALUES('missing',10)"); err == nil {
 		t.Fatal("the migrated connection stopped enforcing foreign keys")
 	}
@@ -152,5 +152,68 @@ func TestFailedPathMigrationRollsBackAndRestoresForeignKeys(t *testing.T) {
 	if err := Apply(ctx, db); err != nil {
 		t.Fatalf("repaired database could not retry the migration: %v", err)
 	}
-	assertPathMigrationForeignKeys(t, db, 9)
+	assertPathMigrationForeignKeys(t, db, 12)
+}
+
+func TestDynamicPathPositionsPreserveVersionNineHistory(t *testing.T) {
+	db := versionSixPathFixture(t)
+	ctx := t.Context()
+	_, err := db.ExecContext(ctx, "PRAGMA foreign_keys=OFF;\n"+learningPathVersionsSchema+messageReplyReferenceSchema+sourceKnowledgeBaseSchema+`
+	PRAGMA user_version=9;
+	PRAGMA foreign_keys=ON;
+	INSERT INTO path_versions(goal_id,version,reason,feedback) VALUES('goal',2,'调整','反馈');
+	UPDATE learning_goals SET path_version=2 WHERE id='goal';
+	INSERT INTO path_version_steps(goal_id,version,step_id,position) VALUES('goal',2,'old-1',1);
+	INSERT INTO learning_steps(id,goal_id,position,title,description) VALUES('current-2','goal',2,'新阶段','任务');
+	UPDATE messages SET reply_to_id='question' WHERE id='reply';
+	UPDATE source_refs SET knowledge_base='Go 专题' WHERE id='source';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	assertPathMigrationForeignKeys(t, db, 12)
+
+	_, err = db.ExecContext(ctx, `
+		WITH RECURSIVE positions(position) AS (
+			SELECT 3 UNION ALL SELECT position + 1 FROM positions WHERE position < 8
+		)
+		INSERT INTO learning_steps(id,goal_id,position,title,description)
+		SELECT 'current-' || position, 'goal', position, '新阶段', '任务' FROM positions`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldPath, currentPath string
+	var currentVersion int
+	if err := db.QueryRowContext(ctx, `SELECT path_version,
+		(SELECT group_concat(step_id || ':' || position, ',' ORDER BY position) FROM path_version_steps WHERE goal_id='goal' AND version=1),
+		(SELECT group_concat(step_id || ':' || position, ',' ORDER BY position) FROM path_version_steps WHERE goal_id='goal' AND version=2)
+		FROM learning_goals WHERE id='goal'`).Scan(&currentVersion, &oldPath, &currentPath); err != nil {
+		t.Fatal(err)
+	}
+	if currentVersion != 2 || oldPath != "old-1:1,old-2:2,old-3:3" || currentPath != "old-1:1,current-2:2,current-3:3,current-4:4,current-5:5,current-6:6,current-7:7,current-8:8" {
+		t.Fatalf("unexpected path snapshots: active=%d old=%q current=%q", currentVersion, oldPath, currentPath)
+	}
+
+	var preserved int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages m
+		JOIN learning_steps s ON s.id=m.step_id JOIN review_tasks r ON r.step_id=s.id
+		JOIN source_refs sr ON sr.message_id=m.id JOIN knowledge_cards k ON k.message_id=m.id
+		JOIN learning_records xp ON xp.step_id='old-1'
+		WHERE m.id='reply' AND m.reply_to_id='question' AND s.id='old-2' AND r.memory_id='memory'
+		AND sr.id='source' AND sr.knowledge_base='Go 专题' AND k.id='card' AND xp.xp_awarded=10`).Scan(&preserved); err != nil {
+		t.Fatal(err)
+	}
+	if preserved != 1 {
+		t.Fatal("migration changed historical stage progress, replies, cards, sources or reviews")
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO learning_steps(id,goal_id,position,title,description)
+		VALUES('zero','goal',0,'无效阶段','任务')`); err == nil {
+		t.Fatal("stage position zero was accepted")
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO path_version_steps(goal_id,version,step_id,position)
+		VALUES('goal',2,'old-2',-1)`); err == nil {
+		t.Fatal("negative position in a path version was accepted")
+	}
 }

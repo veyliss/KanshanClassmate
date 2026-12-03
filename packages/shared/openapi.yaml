@@ -184,7 +184,7 @@ paths:
   /goals:
     post:
       operationId: createGoal
-      summary: 根据学习目标生成 3 至 5 个阶段，并建立专属学习会话
+      summary: 根据学习目标生成阶段，并建立专属学习会话
       description: 目标、通过校验的完整计划和会话在同一事务提交。按用户和幂等键去重，成功重试返回同一目标。规划失败可用原键重试。
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -310,14 +310,15 @@ paths:
         schema: {$ref: '#/components/schemas/Id'}
     post:
       operationId: createPathAdjustment
-      summary: 根据明确反馈生成剩余学习阶段的调整草案
+      summary: 预览路径调整或下一段学习阶段
       description: |
         先校验目标归属、expected_version 和可调整阶段，再在数据库事务外调用模型。
         模型依据当前阶段完成情况、用户反馈以及同目标最多 12 条未掌握复习要点生成建议，已完成阶段原样保留。
-        调整后的完整路径仍为 3 至 5 个阶段，至少替换一个阶段。新阶段数下限为 max(1,3-已完成数)，上限为 5-已完成数。
+        剩余阶段的数量由学习目标和反馈决定，至少生成一个阶段以替换未完成部分。
         生成草案不会改变当前路径、阶段完成记录或 XP。模型失败不保存草案，不修改路径。
         生成期间版本或阶段进度变化时返回 path_changed。没有可调整阶段时返回 path_adjustment_unavailable。
-        请求体上限为 16 KiB，只接受 feedback、expected_version 字段和单个 JSON 对象。
+        mode 为 extend 时，当前阶段须全部完成，且目标有待细化里程碑。草案将下一里程碑拆成可追加阶段。
+        请求体上限为 16 KiB，只接受 feedback、expected_version、mode 字段和单个 JSON 对象。
       requestBody:
         required: true
         content:
@@ -325,10 +326,17 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [feedback, expected_version]
+              required: [expected_version]
               properties:
-                feedback: {type: string, minLength: 1, maxLength: 800, description: 具体的学习反馈，不能只包含空白。}
+                mode: {type: string, enum: [adjust, extend], default: adjust}
+                feedback: {type: string, maxLength: 800, description: 调整时提供非空学习反馈。}
                 expected_version: {type: integer, minimum: 1}
+              if:
+                required: [mode]
+                properties: {mode: {const: extend}}
+              else:
+                required: [feedback]
+                properties: {feedback: {minLength: 1}}
       responses:
         '201':
           description: 尚未生效的调整草案
@@ -353,10 +361,11 @@ paths:
         schema: {$ref: '#/components/schemas/Id'}
     put:
       operationId: confirmPathAdjustment
-      summary: 确认调整草案并发布新路径版本
+      summary: 确认调整或追加草案并发布新路径版本
       description: |
         空请求体。仅在草案所依据的路径版本与阶段完成情况仍有效时确认。
-        在同一事务内发布新版本，保留已完成阶段、原会话和历史学习记录。未完成阶段由草案替换。
+        在同一事务内发布新版本，保留已完成阶段、原会话和历史学习记录。
+        adjust 替换未完成阶段，extend 追加新阶段并取出已经细化的里程碑。
         同一草案重复确认返回此前发布的 path_version，不重复创建阶段或发放 XP。
       responses:
         '200':
@@ -399,7 +408,8 @@ paths:
         使用 fetch POST 读取 text/event-stream。先提交用户消息和状态为 streaming 的助手消息，然后发送 meta。
         同一会话同时只生成一轮。已完成的同键请求重放持久化回复，未结束的请求返回 409。
         断线或下游出错时保存可用文本、保留用户消息，将助手消息标记 failed；恢复时以 GET 历史为准。
-        每轮可指定当前会话目标下的 step_id，包括已完成的阶段。首次省略时使用当时首个未完成阶段。
+        每轮可指定当前会话目标下的阶段或分支 ID。首次省略时使用当时首个未完成的主线阶段。
+        分支上下文使用当前分支的对话和相关上级背景。引用的历史回复必须属于当前分支，主线可引用本目标其他主线阶段的回复。
         同键重试复用原阶段和消息 ID，以新答案覆盖失败草稿。已使用的键若改传其他阶段或内容则返回 409。
         delta 表示文本增量，客户端以 done.message 替换草稿。服务端在完成持久化后发送 done。
         知识讲解可通过 sources 返回真实知乎结果。用户表达疲惫时可直接发出 sleepy 状态并回应。
@@ -417,6 +427,7 @@ paths:
               properties:
                 content: {type: string, minLength: 1, maxLength: 8000}
                 step_id: {$ref: '#/components/schemas/Id'}
+                reply_to_id: {$ref: '#/components/schemas/Id'}
       responses:
         '200':
           description: |
@@ -471,6 +482,75 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /goals/{goal_id}/steps/{step_id}/branches:
+    parameters:
+      - {name: goal_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {name: step_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    get:
+      operationId: listLearningBranches
+      summary: 查看阶段或分支下直接关联的问题分支
+      responses:
+        '200':
+          description: 按创建顺序排列的子分支
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [branches]
+                properties:
+                  branches: {type: array, items: {$ref: '#/components/schemas/LearningBranch'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+    post:
+      operationId: createLearningBranch
+      summary: 从新问题或已有提问开分支
+      description: 分支关联原阶段或父分支。已有提问可重复打开同一分支，使用该分支 ID 作为 step_id 发起教学。
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [question]
+                  additionalProperties: false
+                  properties:
+                    question: {type: string, minLength: 1, maxLength: 8000}
+                - type: object
+                  required: [source_id]
+                  additionalProperties: false
+                  properties:
+                    source_id: {$ref: '#/components/schemas/Id'}
+      responses:
+        '201':
+          description: 新建或复用的分支与上级位置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BranchLocation'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/branches/{branch_id}:
+    parameters:
+      - {name: goal_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {name: branch_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    get:
+      operationId: getLearningBranch
+      summary: 定位问题分支及其上级路径
+      responses:
+        '200':
+          description: 分支与从主线阶段开始的上级位置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BranchLocation'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
   /goals/{goal_id}/steps/{step_id}/completion:
     parameters:
       - name: goal_id
@@ -753,11 +833,14 @@ components:
         conversation_id: {$ref: '#/components/schemas/Id'}
         path_version: {type: integer, minimum: 1, description: 当前已发布学习路径的版本号。}
         steps:
-          description: 按学习顺序返回，首个未完成阶段为该目标的当前任务。新计划和已确认调整为 3 至 5 个阶段，旧路径可能只有 1 至 2 个阶段。
+          description: 阶段数由学习目标决定。按学习顺序返回，首个未完成阶段为该目标的当前任务。
           type: array
           minItems: 1
-          maxItems: 5
           items: {$ref: '#/components/schemas/LearningStep'}
+        pending_milestones:
+          type: array
+          description: 尚未拆解为学习阶段的里程碑，按规划顺序排列。
+          items: {$ref: '#/components/schemas/PathDraftStep'}
     LearningStep:
       type: object
       required: [id, title, description, completed]
@@ -766,6 +849,31 @@ components:
         title: {type: string}
         description: {type: string, description: 本阶段的学习内容和完成任务。}
         completed: {type: boolean}
+        branch_count: {type: integer, minimum: 0, description: 当前阶段的直接子分支数。}
+    LearningBranch:
+      type: object
+      required: [id, parent_id, title, branch_count]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        parent_id: {$ref: '#/components/schemas/Id'}
+        title: {type: string, minLength: 1, maxLength: 8000}
+        source_id: {$ref: '#/components/schemas/Id'}
+        branch_count: {type: integer, minimum: 0}
+    BranchLocation:
+      allOf:
+        - {$ref: '#/components/schemas/LearningBranch'}
+        - type: object
+          required: [ancestors]
+          properties:
+            ancestors:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [id, title]
+                properties:
+                  id: {$ref: '#/components/schemas/Id'}
+                  title: {type: string}
     PathDraftStep:
       type: object
       additionalProperties: false
@@ -781,25 +889,24 @@ components:
         reason: {type: string, maxLength: 500}
         feedback: {type: string, maxLength: 800}
         created_at: {type: string, format: date-time}
-        steps: {type: array, minItems: 1, maxItems: 5, description: 已发布版本的阶段快照。旧路径可能只有 1 至 2 个阶段，新的调整版本合计为 3 至 5 个阶段。, items: {$ref: '#/components/schemas/LearningStep'}}
+        steps: {type: array, minItems: 1, description: 已发布版本的有序阶段快照。, items: {$ref: '#/components/schemas/LearningStep'}}
     PathAdjustment:
       type: object
-      required: [id, base_version, feedback, reason, kept_steps, replacement_steps]
+      required: [id, base_version, feedback, reason, kept_steps, replacement_steps, mode]
       properties:
         id: {$ref: '#/components/schemas/Id'}
         base_version: {type: integer, minimum: 1}
-        feedback: {type: string, minLength: 1, maxLength: 800}
+        feedback: {type: string, maxLength: 800}
+        mode: {type: string, enum: [adjust, extend]}
         reason: {type: string, minLength: 1, maxLength: 500}
         kept_steps:
           type: array
-          maxItems: 4
           description: 按当前路径顺序保留的已完成阶段。
           items: {$ref: '#/components/schemas/LearningStep'}
         replacement_steps:
           type: array
           minItems: 1
-          maxItems: 5
-          description: 按新顺序替换未完成阶段，与 kept_steps 合计为 3 至 5 个阶段。
+          description: 按学习顺序排列的新阶段。调整时替换未完成部分，延伸时追加在当前路径之后。
           items: {$ref: '#/components/schemas/PathDraftStep'}
     OriginalURL:
       type: string
@@ -857,7 +964,9 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Id'}
         request_id: {type: string, description: 本轮请求的 Idempotency-Key}
-        step_id: {$ref: '#/components/schemas/Id', description: 本轮教学使用的阶段。旧消息或没有未完成阶段时可省略。}
+        step_id: {$ref: '#/components/schemas/Id', description: 本轮教学使用的阶段或分支。旧消息或没有未完成阶段时可省略。}
+        reply_to_id: {$ref: '#/components/schemas/Id'}
+        is_branch: {type: boolean, description: 本轮教学属于问题分支时为 true。}
         role: {type: string, enum: [user, assistant]}
         content: {type: string}
         status: {type: string, enum: [streaming, completed, failed]}

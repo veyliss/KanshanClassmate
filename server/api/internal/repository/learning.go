@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
@@ -13,15 +14,17 @@ type Step struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	Completed   bool   `json:"completed"`
+	BranchCount int    `json:"branch_count,omitempty"`
 }
 
 type Goal struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	Status         string `json:"status"`
-	ConversationID string `json:"conversation_id"`
-	PathVersion    int    `json:"path_version"`
-	Steps          []Step `json:"steps"`
+	ID             string          `json:"id"`
+	Title          string          `json:"title"`
+	Status         string          `json:"status"`
+	ConversationID string          `json:"conversation_id"`
+	PathVersion    int             `json:"path_version"`
+	Steps          []Step          `json:"steps"`
+	Milestones     []PathDraftStep `json:"pending_milestones,omitempty"`
 }
 
 type Completion struct {
@@ -69,7 +72,8 @@ type goalReader interface {
 
 // Both home and idempotent replays use the same user-scoped ordered projection.
 func readGoals(ctx context.Context, reader goalReader, userID string, key string) ([]Goal, error) {
-	query := `SELECT g.id, g.input, g.status, c.id, g.path_version, s.id, s.title, s.description, r.step_id IS NOT NULL
+	query := `SELECT g.id, g.input, g.status, c.id, g.path_version,g.pending_milestones,
+		s.id,s.title,s.description,r.step_id IS NOT NULL,` + branchCount + `
 		FROM learning_goals g JOIN conversations c ON c.goal_id=g.id AND c.user_id=g.user_id
 		JOIN path_version_steps p ON p.goal_id=g.id AND p.version=g.path_version
 		JOIN learning_steps s ON s.id=p.step_id LEFT JOIN learning_records r ON r.step_id=s.id
@@ -88,10 +92,14 @@ func readGoals(ctx context.Context, reader goalReader, userID string, key string
 	for rows.Next() {
 		var goal Goal
 		var step Step
-		if err = rows.Scan(&goal.ID, &goal.Title, &goal.Status, &goal.ConversationID, &goal.PathVersion, &step.ID, &step.Title, &step.Description, &step.Completed); err != nil {
+		var milestones string
+		if err = rows.Scan(&goal.ID, &goal.Title, &goal.Status, &goal.ConversationID, &goal.PathVersion, &milestones, &step.ID, &step.Title, &step.Description, &step.Completed, &step.BranchCount); err != nil {
 			return nil, err
 		}
 		if len(goals) == 0 || goals[len(goals)-1].ID != goal.ID {
+			if err := json.Unmarshal([]byte(milestones), &goal.Milestones); err != nil {
+				return nil, err
+			}
 			goals = append(goals, goal)
 		}
 		last := &goals[len(goals)-1]
@@ -111,7 +119,7 @@ func GoalByRequest(ctx context.Context, reader goalReader, userID, key, title st
 	return &goals[0], nil
 }
 
-func CreateGoal(ctx context.Context, db *sql.DB, userID, key, title string, steps []Step) (*Goal, error) {
+func CreateGoal(ctx context.Context, db *sql.DB, userID, key, title string, steps []Step, milestones ...PathDraftStep) (*Goal, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -121,8 +129,18 @@ func CreateGoal(ctx context.Context, db *sql.DB, userID, key, title string, step
 	if goal, err := GoalByRequest(ctx, tx, userID, key, title); err != nil || goal != nil {
 		return goal, err
 	}
-	goal := Goal{ID: rand.Text(), Title: title, Status: "active", ConversationID: rand.Text(), PathVersion: 1, Steps: steps}
-	_, err = tx.ExecContext(ctx, "INSERT INTO learning_goals(id,user_id,client_request_id,input) VALUES (?,?,?,?)", goal.ID, userID, key, title)
+	if len(milestones) > 0 {
+		milestones, err = normalizedPathDraft(milestones)
+		if err != nil {
+			return nil, err
+		}
+	}
+	milestonesJSON, err := json.Marshal(append([]PathDraftStep{}, milestones...))
+	if err != nil {
+		return nil, err
+	}
+	goal := Goal{ID: rand.Text(), Title: title, Status: "active", ConversationID: rand.Text(), PathVersion: 1, Steps: steps, Milestones: milestones}
+	_, err = tx.ExecContext(ctx, "INSERT INTO learning_goals(id,user_id,client_request_id,input,pending_milestones) VALUES (?,?,?,?,?)", goal.ID, userID, key, title, string(milestonesJSON))
 	if err != nil {
 		return nil, err
 	}

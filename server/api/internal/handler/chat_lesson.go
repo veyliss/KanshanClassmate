@@ -221,6 +221,9 @@ func teachingPrompt(lesson repository.Lesson, sources []provider.Source, history
 	if lesson.SelectedReply != "" {
 		systemPrompt += reference
 	}
+	if lesson.ParentTopic != "" {
+		systemPrompt += "当前是用户主动开启的问题分支。parent_topic 是上级主题，branch_context 是原问题的参考回复。优先围绕 current_stage 中的问题和分支里的追问深入，保留上级背景。"
+	}
 	messages := []provider.Turn{{Role: "system", Content: systemPrompt}, {Role: "user", Content: string(data)}}
 	messages = append(messages, history...)
 	return append(messages, provider.Turn{Role: "user", Content: input})

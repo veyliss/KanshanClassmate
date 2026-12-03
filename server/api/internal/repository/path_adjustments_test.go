@@ -274,8 +274,6 @@ func TestPathAdjustmentRejectsStaleUnavailableAndInvalidDrafts(t *testing.T) {
 		name, feedback, reason string
 		steps                  []PathDraftStep
 	}{
-		{"too few", "反馈", "原因", pathDraft(1)},
-		{"too many", "反馈", "原因", pathDraft(5)},
 		{"empty", "反馈", "原因", nil},
 		{"empty title", "反馈", "原因", []PathDraftStep{{Title: " ", Description: "任务"}, {Title: "标题", Description: "任务"}}},
 		{"long title", "反馈", "原因", []PathDraftStep{{Title: strings.Repeat("山", 161), Description: "任务"}, {Title: "标题", Description: "任务"}}},

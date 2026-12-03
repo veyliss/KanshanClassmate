@@ -20,7 +20,7 @@ import (
 const sessionName = "kanshan_session"
 
 type goalPlanner interface {
-	Plan(context.Context, string) ([]provider.Step, error)
+	Plan(context.Context, string) (provider.GoalPlan, error)
 }
 
 type learningAPI struct {
@@ -113,8 +113,8 @@ func (api *learningAPI) createGoal(c *gin.Context) {
 	defer api.pending.Delete(slot)
 	goal, err := repository.GoalByRequest(ctx, api.db, userID, key, title)
 	if goal == nil && err == nil {
-		var stages []provider.Step
-		stages, err = api.planner.Plan(ctx, title)
+		var plan provider.GoalPlan
+		plan, err = api.planner.Plan(ctx, title)
 		if err != nil {
 			var upstream *provider.Error
 			if errors.As(err, &upstream) {
@@ -124,11 +124,15 @@ func (api *learningAPI) createGoal(c *gin.Context) {
 			}
 			return
 		}
-		steps := make([]repository.Step, 0, len(stages))
-		for _, stage := range stages {
+		steps := make([]repository.Step, 0, len(plan.Steps))
+		for _, stage := range plan.Steps {
 			steps = append(steps, repository.Step{Title: stage.Title, Description: stage.Description})
 		}
-		goal, err = repository.CreateGoal(ctx, api.db, userID, key, title, steps)
+		milestones := make([]repository.PathDraftStep, 0, len(plan.Milestones))
+		for _, milestone := range plan.Milestones {
+			milestones = append(milestones, repository.PathDraftStep(milestone))
+		}
+		goal, err = repository.CreateGoal(ctx, api.db, userID, key, title, steps, milestones...)
 	}
 	if errors.Is(err, repository.ErrKeyConflict) {
 		fail(c, 409, "idempotency_conflict", "该请求标识已经用于其他学习目标。")
@@ -194,6 +198,9 @@ func registerLearning(router *gin.Engine, api *learningAPI) *gin.RouterGroup {
 	auth.GET("/learning-summary", api.dailySummary)
 	auth.POST("/goals", api.createGoal)
 	auth.PUT("/goals/:goal_id/steps/:step_id/completion", api.completion)
+	auth.GET("/goals/:goal_id/steps/:step_id/branches", api.listBranches)
+	auth.POST("/goals/:goal_id/steps/:step_id/branches", api.createBranch)
+	auth.GET("/goals/:goal_id/branches/:branch_id", api.readBranch)
 	auth.GET("/memories", api.memories)
 	auth.DELETE("/memories/:memory_id", api.deleteMemory)
 	return auth

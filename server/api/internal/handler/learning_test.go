@@ -17,8 +17,9 @@ import (
 
 type planFunc func(context.Context, string) ([]provider.Step, error)
 
-func (f planFunc) Plan(ctx context.Context, title string) ([]provider.Step, error) {
-	return f(ctx, title)
+func (f planFunc) Plan(ctx context.Context, title string) (provider.GoalPlan, error) {
+	steps, err := f(ctx, title)
+	return provider.GoalPlan{Steps: steps}, err
 }
 
 func callLearning(t *testing.T, h http.Handler, method, path string, cookie *http.Cookie, body, key string, status int) *httptest.ResponseRecorder {

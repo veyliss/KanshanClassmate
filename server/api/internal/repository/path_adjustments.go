@@ -32,11 +32,13 @@ type PathAdjustment struct {
 	Reason           string          `json:"reason"`
 	KeptSteps        []Step          `json:"kept_steps"`
 	ReplacementSteps []PathDraftStep `json:"replacement_steps"`
+	Mode             string          `json:"mode"`
 }
 
 type PathAdjustmentContext struct {
 	Goal        Goal         `json:"goal"`
 	ReviewTasks []ReviewTask `json:"review_tasks"`
+	Extend      bool         `json:"-"`
 }
 
 var ErrPathChanged = errors.New("learning path or completed stages have changed")
@@ -44,14 +46,18 @@ var ErrPathAdjustmentUnavailable = errors.New("this learning path cannot be adju
 
 func readPathGoal(ctx context.Context, tx *sql.Tx, userID, goalID string) (Goal, error) {
 	goal := Goal{Steps: []Step{}}
-	err := tx.QueryRowContext(ctx, `SELECT g.id,g.input,g.status,c.id,g.path_version
+	var milestones string
+	err := tx.QueryRowContext(ctx, `SELECT g.id,g.input,g.status,c.id,g.path_version,g.pending_milestones
 		FROM learning_goals g JOIN conversations c ON c.goal_id=g.id AND c.user_id=g.user_id
 		WHERE g.id=? AND g.user_id=?`, goalID, userID).
-		Scan(&goal.ID, &goal.Title, &goal.Status, &goal.ConversationID, &goal.PathVersion)
+		Scan(&goal.ID, &goal.Title, &goal.Status, &goal.ConversationID, &goal.PathVersion, &milestones)
 	if err != nil {
 		return goal, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT s.id,s.title,s.description,r.step_id IS NOT NULL
+	if err := json.Unmarshal([]byte(milestones), &goal.Milestones); err != nil {
+		return goal, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT s.id,s.title,s.description,r.step_id IS NOT NULL,`+branchCount+`
 		FROM path_version_steps p JOIN learning_steps s ON s.id=p.step_id
 		LEFT JOIN learning_records r ON r.step_id=s.id
 		WHERE p.goal_id=? AND p.version=? ORDER BY p.position`, goalID, goal.PathVersion)
@@ -61,7 +67,7 @@ func readPathGoal(ctx context.Context, tx *sql.Tx, userID, goalID string) (Goal,
 	defer rows.Close()
 	for rows.Next() {
 		var step Step
-		if err := rows.Scan(&step.ID, &step.Title, &step.Description, &step.Completed); err != nil {
+		if err := rows.Scan(&step.ID, &step.Title, &step.Description, &step.Completed, &step.BranchCount); err != nil {
 			return goal, err
 		}
 		goal.Steps = append(goal.Steps, step)
@@ -69,14 +75,20 @@ func readPathGoal(ctx context.Context, tx *sql.Tx, userID, goalID string) (Goal,
 	return goal, rows.Err()
 }
 
-func pathAdjustable(goal Goal) error {
-	if goal.Status != "active" || len(goal.Steps) < 1 || len(goal.Steps) > 5 {
+func pathAdjustable(goal Goal, extend bool) error {
+	if goal.Status != "active" {
 		return ErrPathAdjustmentUnavailable
 	}
 	for _, step := range goal.Steps {
 		if !step.Completed {
+			if extend {
+				return ErrPathAdjustmentUnavailable
+			}
 			return nil
 		}
+	}
+	if extend && len(goal.Milestones) > 0 {
+		return nil
 	}
 	return ErrPathAdjustmentUnavailable
 }
@@ -106,7 +118,15 @@ func samePathCompletions(first, second []Step) bool {
 }
 
 func ReadPathAdjustmentContext(ctx context.Context, db *sql.DB, userID, goalID string, expectedVersion int) (PathAdjustmentContext, error) {
-	result := PathAdjustmentContext{ReviewTasks: []ReviewTask{}}
+	return readPathPlanningContext(ctx, db, userID, goalID, expectedVersion, false)
+}
+
+func ReadPathExtensionContext(ctx context.Context, db *sql.DB, userID, goalID string, expectedVersion int) (PathAdjustmentContext, error) {
+	return readPathPlanningContext(ctx, db, userID, goalID, expectedVersion, true)
+}
+
+func readPathPlanningContext(ctx context.Context, db *sql.DB, userID, goalID string, expectedVersion int, extend bool) (PathAdjustmentContext, error) {
+	result := PathAdjustmentContext{ReviewTasks: []ReviewTask{}, Extend: extend}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
@@ -119,7 +139,7 @@ func ReadPathAdjustmentContext(ctx context.Context, db *sql.DB, userID, goalID s
 	if result.Goal.PathVersion != expectedVersion {
 		return result, ErrPathChanged
 	}
-	if err := pathAdjustable(result.Goal); err != nil {
+	if err := pathAdjustable(result.Goal, extend); err != nil {
 		return result, err
 	}
 	rows, err := tx.QueryContext(ctx, reviewTaskSelect+` AND g.id=? AND r.status<>'mastered'
@@ -146,8 +166,8 @@ func ReadPathAdjustmentContext(ctx context.Context, db *sql.DB, userID, goalID s
 	return result, tx.Commit()
 }
 
-func normalizedPathDraft(kept []Step, steps []PathDraftStep) ([]PathDraftStep, error) {
-	if len(steps) == 0 || len(kept)+len(steps) < 3 || len(kept)+len(steps) > 5 {
+func normalizedPathDraft(steps []PathDraftStep) ([]PathDraftStep, error) {
+	if len(steps) == 0 {
 		return nil, ErrPathAdjustmentUnavailable
 	}
 	result := make([]PathDraftStep, 0, len(steps))
@@ -175,19 +195,23 @@ func CreatePathAdjustment(ctx context.Context, db *sql.DB, userID string, basis 
 	if goal.PathVersion != basis.Goal.PathVersion || !samePathCompletions(goal.Steps, basis.Goal.Steps) {
 		return adjustment, ErrPathChanged
 	}
-	if err := pathAdjustable(goal); err != nil {
+	if err := pathAdjustable(goal, basis.Extend); err != nil {
 		return adjustment, err
 	}
 	feedback, reason = strings.TrimSpace(feedback), strings.TrimSpace(reason)
-	if feedback == "" || reason == "" || utf8.RuneCountInString(feedback) > 800 || utf8.RuneCountInString(reason) > 500 {
+	if (feedback == "" && !basis.Extend) || reason == "" || utf8.RuneCountInString(feedback) > 800 || utf8.RuneCountInString(reason) > 500 {
 		return adjustment, ErrPathAdjustmentUnavailable
 	}
 	kept := completedPathSteps(goal.Steps)
-	replacements, err := normalizedPathDraft(kept, replacementSteps)
+	replacements, err := normalizedPathDraft(replacementSteps)
 	if err != nil {
 		return adjustment, err
 	}
-	adjustment = PathAdjustment{ID: rand.Text(), BaseVersion: goal.PathVersion, Feedback: feedback, Reason: reason, KeptSteps: kept, ReplacementSteps: replacements}
+	mode := "adjust"
+	if basis.Extend {
+		mode = "extend"
+	}
+	adjustment = PathAdjustment{ID: rand.Text(), BaseVersion: goal.PathVersion, Feedback: feedback, Reason: reason, KeptSteps: kept, ReplacementSteps: replacements, Mode: mode}
 	keptJSON, err := json.Marshal(kept)
 	if err != nil {
 		return adjustment, err
@@ -196,8 +220,8 @@ func CreatePathAdjustment(ctx context.Context, db *sql.DB, userID string, basis 
 	if err != nil {
 		return adjustment, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO path_adjustments(id,goal_id,base_version,feedback,reason,kept_steps,replacement_steps)
-		VALUES(?,?,?,?,?,?,?)`, adjustment.ID, goal.ID, goal.PathVersion, feedback, reason, string(keptJSON), string(replacementsJSON))
+	_, err = tx.ExecContext(ctx, `INSERT INTO path_adjustments(id,goal_id,base_version,feedback,reason,kept_steps,replacement_steps,mode)
+		VALUES(?,?,?,?,?,?,?,?)`, adjustment.ID, goal.ID, goal.PathVersion, feedback, reason, string(keptJSON), string(replacementsJSON), mode)
 	if err != nil {
 		return adjustment, err
 	}
@@ -211,12 +235,12 @@ func ConfirmPathAdjustment(ctx context.Context, db *sql.DB, userID, goalID, adju
 	}
 	defer tx.Rollback()
 	var baseVersion int
-	var feedback, reason, keptJSON, replacementsJSON string
+	var feedback, reason, keptJSON, replacementsJSON, mode string
 	var applied sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT a.base_version,a.feedback,a.reason,a.kept_steps,a.replacement_steps,a.applied_version
+	err = tx.QueryRowContext(ctx, `SELECT a.base_version,a.feedback,a.reason,a.kept_steps,a.replacement_steps,a.applied_version,a.mode
 		FROM path_adjustments a JOIN learning_goals g ON g.id=a.goal_id
 		WHERE a.id=? AND a.goal_id=? AND g.user_id=?`, adjustmentID, goalID, userID).
-		Scan(&baseVersion, &feedback, &reason, &keptJSON, &replacementsJSON, &applied)
+		Scan(&baseVersion, &feedback, &reason, &keptJSON, &replacementsJSON, &applied, &mode)
 	if err != nil {
 		return 0, err
 	}
@@ -238,20 +262,28 @@ func ConfirmPathAdjustment(ctx context.Context, db *sql.DB, userID, goalID, adju
 	if goal.PathVersion != baseVersion || !samePathCompletions(goal.Steps, keptSnapshot) {
 		return 0, ErrPathChanged
 	}
-	if err := pathAdjustable(goal); err != nil {
+	if err := pathAdjustable(goal, mode == "extend"); err != nil {
 		return 0, err
 	}
 	kept := completedPathSteps(goal.Steps)
-	replacements, err = normalizedPathDraft(kept, replacements)
+	replacements, err = normalizedPathDraft(replacements)
 	if err != nil {
 		return 0, err
 	}
 	version := goal.PathVersion + 1
+	milestones := goal.Milestones
+	if mode == "extend" {
+		milestones = milestones[1:]
+	}
+	milestonesJSON, err := json.Marshal(milestones)
+	if err != nil {
+		return 0, err
+	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO path_versions(goal_id,version,reason,feedback) VALUES(?,?,?,?)", goalID, version, reason, feedback)
 	if err != nil {
 		return 0, err
 	}
-	updated, err := tx.ExecContext(ctx, "UPDATE learning_goals SET path_version=? WHERE id=? AND user_id=? AND path_version=?", version, goalID, userID, baseVersion)
+	updated, err := tx.ExecContext(ctx, "UPDATE learning_goals SET path_version=?,pending_milestones=? WHERE id=? AND user_id=? AND path_version=?", version, string(milestonesJSON), goalID, userID, baseVersion)
 	if err != nil {
 		return 0, err
 	}
@@ -279,7 +311,7 @@ func ConfirmPathAdjustment(ctx context.Context, db *sql.DB, userID, goalID, adju
 
 func ListPathVersions(ctx context.Context, db *sql.DB, userID, goalID string) ([]PathVersion, error) {
 	rows, err := db.QueryContext(ctx, `SELECT v.version,v.reason,v.feedback,strftime('%Y-%m-%dT%H:%M:%SZ',v.created_at),
-		s.id,s.title,s.description,r.step_id IS NOT NULL
+		s.id,s.title,s.description,r.step_id IS NOT NULL,`+branchCount+`
 		FROM path_versions v JOIN learning_goals g ON g.id=v.goal_id
 		LEFT JOIN path_version_steps p ON p.goal_id=v.goal_id AND p.version=v.version
 		LEFT JOIN learning_steps s ON s.id=p.step_id LEFT JOIN learning_records r ON r.step_id=s.id
@@ -293,7 +325,8 @@ func ListPathVersions(ctx context.Context, db *sql.DB, userID, goalID string) ([
 		var version PathVersion
 		var id, title, description sql.NullString
 		var completed bool
-		if err := rows.Scan(&version.Version, &version.Reason, &version.Feedback, &version.CreatedAt, &id, &title, &description, &completed); err != nil {
+		var children int
+		if err := rows.Scan(&version.Version, &version.Reason, &version.Feedback, &version.CreatedAt, &id, &title, &description, &completed, &children); err != nil {
 			return nil, err
 		}
 		if len(versions) == 0 || versions[len(versions)-1].Version != version.Version {
@@ -302,7 +335,7 @@ func ListPathVersions(ctx context.Context, db *sql.DB, userID, goalID string) ([
 		}
 		if id.Valid {
 			last := &versions[len(versions)-1]
-			last.Steps = append(last.Steps, Step{ID: id.String, Title: title.String, Description: description.String, Completed: completed})
+			last.Steps = append(last.Steps, Step{ID: id.String, Title: title.String, Description: description.String, Completed: completed, BranchCount: children})
 		}
 	}
 	if err := rows.Err(); err != nil {

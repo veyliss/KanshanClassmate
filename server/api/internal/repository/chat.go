@@ -14,6 +14,7 @@ type ChatMessage struct {
 	ID        string            `json:"id"`
 	RequestID string            `json:"request_id"`
 	StepID    string            `json:"step_id,omitempty"`
+	IsBranch  bool              `json:"is_branch,omitempty"`
 	ReplyToID string            `json:"reply_to_id,omitempty"`
 	Role      string            `json:"role"`
 	Content   string            `json:"content"`
@@ -46,9 +47,10 @@ func chatGoal(ctx context.Context, tx *sql.Tx, userID, conversationID string) (s
 
 // Reading messages and sources in one query keeps their state consistent at the point of the snapshot.
 func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) ([]ChatMessage, error) {
-	query := `SELECT m.id,m.request_id,COALESCE(m.step_id,''),COALESCE(m.reply_to_id,''),m.role,m.content,m.status,COALESCE(m.companion_state,''),
+	query := `SELECT m.id,m.request_id,COALESCE(m.step_id,''),step.branch_parent_id IS NOT NULL,COALESCE(m.reply_to_id,''),m.role,m.content,m.status,COALESCE(m.companion_state,''),
 		strftime('%Y-%m-%dT%H:%M:%SZ',m.created_at),s.id,s.title,s.excerpt,s.url,s.knowledge_base
-		FROM messages m LEFT JOIN source_refs s ON s.message_id=m.id WHERE m.conversation_id=?`
+		FROM messages m LEFT JOIN learning_steps step ON step.id=m.step_id
+		LEFT JOIN source_refs s ON s.message_id=m.id WHERE m.conversation_id=?`
 	args := []any{conversationID}
 	if key != "" {
 		query += " AND m.request_id=?"
@@ -63,7 +65,7 @@ func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) (
 	for rows.Next() {
 		var m ChatMessage
 		var id, title, excerpt, link, knowledgeBase sql.NullString
-		err = rows.Scan(&m.ID, &m.RequestID, &m.StepID, &m.ReplyToID, &m.Role, &m.Content, &m.Status, &m.State, &m.CreatedAt,
+		err = rows.Scan(&m.ID, &m.RequestID, &m.StepID, &m.IsBranch, &m.ReplyToID, &m.Role, &m.Content, &m.Status, &m.State, &m.CreatedAt,
 			&id, &title, &excerpt, &link, &knowledgeBase)
 		if err != nil {
 			return nil, err
@@ -150,10 +152,15 @@ func StartReplyWithReference(ctx context.Context, db *sql.DB, userID, conversati
 		if err != nil {
 			return round, err
 		}
+		var isBranch bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM learning_steps WHERE id=? AND branch_parent_id IS NOT NULL)`, stepID).Scan(&isBranch); err != nil {
+			return round, err
+		}
 		if replyToID != "" {
 			var id string
-			err = tx.QueryRowContext(ctx, `SELECT id FROM messages WHERE id=? AND conversation_id=? AND role='assistant' AND status='completed'`,
-				replyToID, conversationID).Scan(&id)
+			err = tx.QueryRowContext(ctx, `SELECT m.id FROM messages m LEFT JOIN learning_steps s ON s.id=m.step_id
+				WHERE m.id=? AND m.conversation_id=? AND m.role='assistant' AND m.status='completed'
+				AND (m.step_id=? OR (NOT ? AND s.branch_parent_id IS NULL))`, replyToID, conversationID, stepID, isBranch).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return round, ErrReplyReference
 			}
@@ -162,7 +169,7 @@ func StartReplyWithReference(ctx context.Context, db *sql.DB, userID, conversati
 			}
 		}
 		round.UserMessageID = rand.Text()
-		round.Reply = ChatMessage{ID: rand.Text(), RequestID: key, StepID: stepID, Role: "assistant", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+		round.Reply = ChatMessage{ID: rand.Text(), RequestID: key, StepID: stepID, IsBranch: isBranch, Role: "assistant", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 		_, err = tx.ExecContext(ctx, `INSERT INTO messages(id,conversation_id,request_id,step_id,role,content,status,created_at,reply_to_id) VALUES
 		(?,?,?,NULLIF(?,''),'user',?,'completed',?,NULLIF(?,'')),(?,?,?,NULLIF(?,''),'assistant','','streaming',?,NULL)`,
 			round.UserMessageID, conversationID, key, stepID, content, round.Reply.CreatedAt, replyToID,
@@ -255,22 +262,32 @@ type Lesson struct {
 	Task          string   `json:"task"`
 	Memories      []string `json:"memories,omitempty"`
 	SelectedReply string   `json:"selected_reply,omitempty"`
+	ParentTopic   string   `json:"parent_topic,omitempty"`
+	BranchContext string   `json:"branch_context,omitempty"`
 }
 
 func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requestID string) (Lesson, []provider.Turn, error) {
 	var lesson Lesson
 	var stepID string
+	var isBranch bool
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return lesson, nil, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `SELECT g.input,COALESCE(s.title,''),COALESCE(s.description,''),COALESCE(s.id,''),COALESCE(target.content,'')
+	err = tx.QueryRowContext(ctx, `SELECT g.input,COALESCE(substr(s.title,1,800),''),COALESCE(substr(s.description,1,2000),''),COALESCE(s.id,''),
+	COALESCE(target.content,''),s.branch_parent_id IS NOT NULL,COALESCE(substr(parent.title,1,400),''),COALESCE(substr(origin_reply.content,1,2000),'')
 	FROM conversations c JOIN learning_goals g ON g.id=c.goal_id
+	JOIN users u ON u.id=c.user_id
 	JOIN messages m ON m.conversation_id=c.id AND m.request_id=? AND m.role='user'
 	LEFT JOIN learning_steps s ON s.id=m.step_id AND s.goal_id=g.id
+	LEFT JOIN learning_steps parent ON parent.id=s.branch_parent_id AND parent.goal_id=g.id
 	LEFT JOIN messages target ON target.id=m.reply_to_id AND target.conversation_id=c.id AND target.role='assistant' AND target.status='completed'
-	WHERE c.id=? AND c.user_id=?`, requestID, conversationID, userID).Scan(&lesson.Goal, &lesson.Stage, &lesson.Task, &stepID, &lesson.SelectedReply)
+	LEFT JOIN messages origin ON origin.id=s.branch_source_id AND origin.conversation_id=c.id AND origin.sequence>u.context_after_sequence
+	LEFT JOIN messages origin_reply ON origin_reply.conversation_id=c.id AND origin_reply.request_id=origin.request_id
+		AND origin_reply.role='assistant' AND origin_reply.status='completed'
+	WHERE c.id=? AND c.user_id=?`, requestID, conversationID, userID).
+		Scan(&lesson.Goal, &lesson.Stage, &lesson.Task, &stepID, &lesson.SelectedReply, &isBranch, &lesson.ParentTopic, &lesson.BranchContext)
 	if err != nil {
 		return lesson, nil, err
 	}
@@ -293,10 +310,12 @@ func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requ
 	}
 	// Only complete pairs preceding this request are suitable as teaching history.
 	rows, err = tx.QueryContext(ctx, `SELECT role,content FROM (SELECT m.role,substr(m.content,1,2000) content,m.sequence
-		FROM messages m WHERE m.conversation_id=? AND m.status='completed' AND m.sequence>(SELECT context_after_sequence FROM users WHERE id=?) AND m.sequence<(
+		FROM messages m LEFT JOIN learning_steps s ON s.id=m.step_id
+		WHERE m.conversation_id=? AND ((? AND m.step_id=?) OR (NOT ? AND s.branch_parent_id IS NULL))
+		AND m.status='completed' AND m.sequence>(SELECT context_after_sequence FROM users WHERE id=?) AND m.sequence<(
 		SELECT sequence FROM messages WHERE conversation_id=m.conversation_id AND request_id=? AND role='user')
 		AND EXISTS(SELECT 1 FROM messages a WHERE a.conversation_id=m.conversation_id AND a.request_id=m.request_id
-		AND a.role='assistant' AND a.status='completed') ORDER BY m.sequence DESC LIMIT 12) ORDER BY sequence`, conversationID, userID, requestID)
+		AND a.role='assistant' AND a.status='completed') ORDER BY m.sequence DESC LIMIT 12) ORDER BY sequence`, conversationID, isBranch, stepID, isBranch, userID, requestID)
 	if err != nil {
 		return lesson, nil, err
 	}

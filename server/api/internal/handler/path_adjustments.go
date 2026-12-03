@@ -33,7 +33,7 @@ func pathAdjustmentError(c *gin.Context, err error) {
 	case errors.Is(err, repository.ErrPathChanged):
 		fail(c, http.StatusConflict, "path_changed", "学习路径或阶段进度已变化，请刷新后重试。")
 	case errors.Is(err, repository.ErrPathAdjustmentUnavailable):
-		fail(c, http.StatusConflict, "path_adjustment_unavailable", "当前没有可调整的学习阶段。")
+		fail(c, http.StatusConflict, "path_adjustment_unavailable", "当前无法执行这项规划，请检查阶段进度和待细化的里程碑。")
 	default:
 		storageFailure(c, err)
 	}
@@ -52,21 +52,33 @@ func (api pathAdjustmentsAPI) create(c *gin.Context) {
 	var input struct {
 		Feedback        string `json:"feedback"`
 		ExpectedVersion int    `json:"expected_version"`
+		Mode            string `json:"mode"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || decoder.Decode(&struct{}{}) != io.EOF || strings.TrimSpace(input.Feedback) == "" || utf8.RuneCountInString(input.Feedback) > 800 || input.ExpectedVersion < 1 {
-		fail(c, http.StatusBadRequest, "invalid_request", "请提供1～800字的调整反馈和有效路径版本。")
+	if decoder.Decode(&input) != nil || decoder.Decode(&struct{}{}) != io.EOF ||
+		(input.Mode != "" && input.Mode != "adjust" && input.Mode != "extend") ||
+		(input.Mode != "extend" && strings.TrimSpace(input.Feedback) == "") ||
+		utf8.RuneCountInString(input.Feedback) > 800 || input.ExpectedVersion < 1 {
+		fail(c, http.StatusBadRequest, "invalid_request", "请检查规划方式、反馈和路径版本。")
 		return
 	}
 	feedback := strings.TrimSpace(input.Feedback)
 	ctx, userID := c.Request.Context(), c.GetString("user_id")
-	basis, err := repository.ReadPathAdjustmentContext(ctx, api.db, userID, c.Param("goal_id"), input.ExpectedVersion)
+	readBasis := repository.ReadPathAdjustmentContext
+	if input.Mode == "extend" {
+		readBasis = repository.ReadPathExtensionContext
+	}
+	basis, err := readBasis(ctx, api.db, userID, c.Param("goal_id"), input.ExpectedVersion)
 	if err != nil {
 		pathAdjustmentError(c, err)
 		return
 	}
 	modelInput := provider.PathAdjustmentInput{GoalTitle: basis.Goal.Title, Feedback: feedback, Steps: make([]provider.PathAdjustmentStage, 0, len(basis.Goal.Steps)), ReviewPoints: []provider.PathReviewPoint{}}
+	if basis.Extend {
+		milestone := provider.Step(basis.Goal.Milestones[0])
+		modelInput.Milestone = &milestone
+	}
 	for _, stage := range basis.Goal.Steps {
 		modelInput.Steps = append(modelInput.Steps, provider.PathAdjustmentStage{ID: stage.ID, Title: stage.Title, Description: stage.Description, Completed: stage.Completed})
 	}

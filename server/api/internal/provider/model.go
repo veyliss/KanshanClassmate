@@ -14,13 +14,22 @@ type Step struct {
 	Description string `json:"description"`
 }
 
-func (c *Client) Plan(ctx context.Context, title string) ([]Step, error) {
+type GoalPlan struct {
+	Steps      []Step `json:"steps"`
+	Milestones []Step `json:"pending_milestones,omitempty"`
+}
+
+func (c *Client) Plan(ctx context.Context, title string) (GoalPlan, error) {
+	const instructions = `你是看山同学的学习规划师。按目标范围、学习顺序和可独立检验的学习成果安排阶段。
+短目标可以只有一个阶段。长期目标按所需成果展开，每个阶段有明确的完成标准。用户明确指定正整数的阶段数时，按其指定数量安排。
+每阶段涵盖一个可完成任务，说明要学的内容和如何检查学会。对于范围很大的长期目标，可以只细化当前要学的一段，将后续成果按顺序放到 pending_milestones，暂不拆解它们。短目标、范围明确的目标或用户指定阶段数时，直接给出完整阶段列表。
+用中文输出一个JSON对象，格式为{"steps":[{"title":"阶段标题","description":"学习内容与完成任务"}],"pending_milestones":[{"title":"后续成果","description":"成果达到的条件"}]}。title最多160字，description最多1200字。`
 	resp, err := c.modelRequest(ctx, []Turn{
-		{Role: "system", Content: "你是看山同学的学习规划师。根据用户目标制定循序渐进、可以实际完成的3到5个学习阶段。每阶段只涵盖一个可完成任务，说明要学的内容和如何检查学会。中文输出一个JSON对象，格式为{\"steps\":[{\"title\":\"阶段标题\",\"description\":\"学习内容与完成任务\"}]}。title最多160字，description最多1200字。"},
+		{Role: "system", Content: instructions},
 		{Role: "user", Content: title},
 	}, false)
 	if err != nil {
-		return nil, err
+		return GoalPlan{}, err
 	}
 	defer resp.Body.Close()
 	var result struct {
@@ -31,22 +40,27 @@ func (c *Client) Plan(ctx context.Context, title string) ([]Step, error) {
 	}
 	invalid := &Error{"model_invalid_response", "学习模型返回的计划不完整，请重新生成。"}
 	if err := decodeLimited(resp.Body, &result); err != nil || len(result.Choices) == 0 || result.Choices[0].FinishReason != "stop" {
-		return nil, invalid
+		return GoalPlan{}, invalid
 	}
-	var plan struct {
-		Steps []Step `json:"steps"`
+	var plan GoalPlan
+	if err := decodeLimited(strings.NewReader(result.Choices[0].Message.Content), &plan); err != nil || len(plan.Steps) == 0 {
+		return GoalPlan{}, invalid
 	}
-	if err := decodeLimited(strings.NewReader(result.Choices[0].Message.Content), &plan); err != nil || len(plan.Steps) < 3 || len(plan.Steps) > 5 {
-		return nil, invalid
+	if !validateSteps(plan.Steps) || !validateSteps(plan.Milestones) {
+		return GoalPlan{}, invalid
 	}
-	for i := range plan.Steps {
-		step := &plan.Steps[i]
+	return plan, nil
+}
+
+func validateSteps(steps []Step) bool {
+	for i := range steps {
+		step := &steps[i]
 		step.Title, step.Description = strings.TrimSpace(step.Title), strings.TrimSpace(step.Description)
 		if step.Title == "" || step.Description == "" || utf8.RuneCountInString(step.Title) > 160 || utf8.RuneCountInString(step.Description) > 1200 {
-			return nil, invalid
+			return false
 		}
 	}
-	return plan.Steps, nil
+	return true
 }
 
 func (c *Client) Teach(ctx context.Context, turns []Turn, onText func(string) error) error {

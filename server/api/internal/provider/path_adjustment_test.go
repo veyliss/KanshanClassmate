@@ -80,26 +80,7 @@ func TestAdjustPathUsesJSONModeAndBoundedReviewContext(t *testing.T) {
 	}
 }
 
-func TestAdjustPathCountsPreservedStagesAndAcceptsLegacyPaths(t *testing.T) {
-	for _, test := range []struct {
-		completed, remaining int
-		valid                bool
-	}{
-		{0, 2, false}, {0, 3, true}, {0, 5, true}, {0, 6, false},
-		{1, 1, false}, {1, 2, true}, {1, 4, true}, {1, 5, false},
-		{2, 0, false}, {2, 1, true}, {2, 3, true}, {2, 4, false},
-		{3, 1, true}, {3, 2, true}, {3, 3, false}, {4, 1, true}, {4, 2, false},
-	} {
-		t.Run(fmt.Sprintf("completed=%d/new=%d", test.completed, test.remaining), func(t *testing.T) {
-			client := pathModelClient(func(*http.Request) (*http.Response, error) {
-				return pathModelResponse(pathPlanContent("调整练习顺序", test.remaining), "stop"), nil
-			})
-			_, err := client.AdjustPath(t.Context(), pathInput(test.completed))
-			if (err == nil) != test.valid {
-				t.Fatalf("unexpected stage count acceptance: %v", err)
-			}
-		})
-	}
+func TestAdjustPathAcceptsLegacyPaths(t *testing.T) {
 	for _, count := range []int{1, 2} {
 		input := pathInput(0)
 		input.Steps = input.Steps[:count]
@@ -120,6 +101,7 @@ func TestAdjustPathRejectsMalformedOrIncompleteModelOutput(t *testing.T) {
 		{"oversized reason", pathPlanContent(strings.Repeat("字", 501), 1), "stop"},
 		{"missing steps", `{"reason":"调整"}`, "stop"},
 		{"null steps", `{"reason":"调整","steps":null}`, "stop"},
+		{"no steps", pathPlanContent("调整", 0), "stop"},
 		{"wrong steps level", `{"reason":"调整","steps":{"title":"练习","description":"任务"}}`, "stop"},
 		{"unknown root field", `{"reason":"调整","steps":[{"title":"练习","description":"任务"}],"other":1}`, "stop"},
 		{"unknown stage field", `{"reason":"调整","steps":[{"title":"练习","description":"任务","id":"old"}]}`, "stop"},

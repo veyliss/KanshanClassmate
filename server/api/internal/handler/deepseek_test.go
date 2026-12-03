@@ -89,6 +89,9 @@ func TestDeepSeekPlanAndTeachingWithSearchSources(t *testing.T) {
 			if body.ResponseFormat == nil || body.ResponseFormat.Type != "json_object" || len(body.Messages) != 2 || !strings.Contains(body.Messages[0].Content, "JSON") {
 				t.Fatal("missing planning prompt or JSON mode")
 			}
+			if prompt := body.Messages[0].Content; !strings.Contains(prompt, "可独立检验的学习成果") || !strings.Contains(prompt, "短目标可以只有一个阶段") || !strings.Contains(prompt, "明确指定正整数的阶段数") {
+				t.Fatal("missing stage count guidance for the planning model")
+			}
 			plan := `{"steps":[{"title":"快门","description":"比较两张照片"},{"title":"实践","description":"拍摄走动的人"},{"title":"复习","description":"解释拍摄结果"}]}`
 			fmt.Fprintf(w, `{"choices":[{"message":{"content":%q},"finish_reason":"stop"}]}`, plan)
 			return

@@ -26,15 +26,15 @@ func TestDeepSeekModelOverrideAndLegacyConfig(t *testing.T) {
 	}
 }
 
-func TestPlanRejectsIncompleteOrOutOfRangeResponses(t *testing.T) {
+func TestPlanRejectsIncompleteResponses(t *testing.T) {
 	for _, test := range []struct {
 		name, content, finish string
-		ok                    bool
+		count                 int
 	}{
-		{"valid", `{"steps":[{"title":"基础","description":"解释基本概念"},{"title":"实践","description":"完成小练习"},{"title":"检验","description":"独立实现"}]}`, "stop", true},
-		{"too few stages", `{"steps":[{"title":"基础","description":"解释基本概念"}]}`, "stop", false},
-		{"empty task", `{"steps":[{"title":"基础","description":""},{"title":"实践","description":"练习"},{"title":"检验","description":"实现"}]}`, "stop", false},
-		{"truncated generation", `{"steps":[]}`, "length", false},
+		{"valid", `{"steps":[{"title":"基础","description":"解释基本概念"}]}`, "stop", 1},
+		{"no stages", `{"steps":[]}`, "stop", 0},
+		{"empty task", `{"steps":[{"title":"基础","description":""},{"title":"实践","description":"练习"},{"title":"检验","description":"实现"}]}`, "stop", 0},
+		{"truncated generation", `{"steps":[{"title":"基础","description":"解释基本概念"}]}`, "length", 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,9 +45,9 @@ func TestPlanRejectsIncompleteOrOutOfRangeResponses(t *testing.T) {
 			}))
 			defer server.Close()
 			client := &Client{BaseURL: server.URL + "/v1", APIKey: "test-key", Model: "test-model"}
-			steps, err := client.Plan(t.Context(), "学习Go")
-			if (err == nil) != test.ok || (test.ok && len(steps) != 3) {
-				t.Fatalf("unexpected plan result: %d stages, error %v", len(steps), err)
+			plan, err := client.Plan(t.Context(), "学习Go")
+			if (err == nil) != (test.count > 0) || len(plan.Steps) != test.count {
+				t.Fatalf("unexpected plan result: %d stages, error %v", len(plan.Steps), err)
 			}
 		})
 	}

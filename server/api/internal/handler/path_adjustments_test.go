@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -38,7 +39,11 @@ func adjustmentModelResponse(reason string, count int) *http.Response {
 	for range count {
 		steps = append(steps, provider.Step{Title: "新的小练习", Description: "用具体例子解释一个知识点"})
 	}
-	content, _ := json.Marshal(provider.PathAdjustmentPlan{Reason: reason, Steps: steps})
+	return pathModelResponse(provider.PathAdjustmentPlan{Reason: reason, Steps: steps})
+}
+
+func pathModelResponse(plan any) *http.Response {
+	content, _ := json.Marshal(plan)
 	body, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(content)}, "finish_reason": "stop"}}})
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body)))}
 }
@@ -91,6 +96,82 @@ func (f *pathFixture) versions(t *testing.T) []repository.PathVersion {
 func (f *pathFixture) home(t *testing.T) repository.Home {
 	t.Helper()
 	return payload[repository.Home](t, callLearning(t, f.router, http.MethodGet, "/home", f.owner, "", "", http.StatusOK))
+}
+
+func TestPlanningAndAdjustmentUseFlexibleStageCountsThroughRouter(t *testing.T) {
+	const (
+		shortGoal = "比较无缓冲和有缓冲的 Go Channel"
+		longGoal  = "系统学习 Go 并发并完成项目，请拆成八个阶段"
+		feedback  = "剩余学习拆成九个阶段"
+	)
+	var long repository.Goal
+	f := newPathFixture(t, func(request *http.Request) (*http.Response, error) {
+		var body struct {
+			Messages       []provider.Turn
+			Stream         bool
+			ResponseFormat struct{ Type string } `json:"response_format"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body.Stream || body.ResponseFormat.Type != "json_object" || len(body.Messages) != 2 || body.Messages[0].Role != "system" || body.Messages[1].Role != "user" {
+			t.Fatal("expected a non-streaming JSON model request with system and user messages")
+		}
+		userMessage := body.Messages[1].Content
+		if userMessage == shortGoal || userMessage == longGoal {
+			count := 1
+			if userMessage == longGoal {
+				count = 8
+			}
+			steps := make([]provider.Step, count)
+			for i := range steps {
+				steps[i] = provider.Step{Title: fmt.Sprintf("学习成果 %d", i+1), Description: "写下解释并运行例子"}
+			}
+			return pathModelResponse(map[string][]provider.Step{"steps": steps}), nil
+		}
+		var input provider.PathAdjustmentInput
+		if json.Unmarshal([]byte(userMessage), &input) != nil || input.GoalTitle != longGoal || input.Feedback != feedback || len(input.Steps) != 8 {
+			t.Fatalf("unexpected adjustment context: %+v", input)
+		}
+		for i, stage := range input.Steps {
+			want := provider.PathAdjustmentStage{ID: long.Steps[i].ID, Title: long.Steps[i].Title, Description: long.Steps[i].Description, Completed: i == 0}
+			if stage != want {
+				t.Fatalf("adjustment stage %d = %+v, want %+v", i, stage, want)
+			}
+		}
+		if prompt := body.Messages[0].Content; !strings.Contains(prompt, "已完成的1个阶段由服务端原样保留") || !strings.Contains(prompt, "明确指定剩余阶段数") {
+			t.Fatal("adjustment prompt lost progress or flexible stage count guidance")
+		}
+		return adjustmentModelResponse("扩展剩余项目练习", 9), nil
+	})
+	create := func(title, key string) repository.Goal {
+		t.Helper()
+		return payload[repository.Goal](t, callLearning(t, f.router, http.MethodPost, "/goals", f.owner, fmt.Sprintf(`{"title":%q}`, title), key, http.StatusCreated))
+	}
+	short, long := create(shortGoal, "short-goal"), create(longGoal, "long-goal")
+	if len(short.Steps) != 1 || len(long.Steps) != 8 || long.Steps[7].Title != "学习成果 8" || !reflect.DeepEqual(create(longGoal, "long-goal"), long) {
+		t.Fatalf("goal creation or replay lost generated stages: short=%+v long=%+v", short, long)
+	}
+	f.goal = &long
+	base := "/goals/" + long.ID
+	completionPath := base + "/steps/" + long.Steps[0].ID + "/completion"
+	completion := payload[repository.Completion](t, callLearning(t, f.router, http.MethodPut, completionPath, f.owner, "", "", http.StatusOK))
+	initial := f.versions(t)
+	draft := payload[repository.PathAdjustment](t, callLearning(t, f.router, http.MethodPost, base+"/path-adjustments", f.owner, adjustmentBody(feedback, 1), "", http.StatusCreated))
+	if len(draft.KeptSteps) != 1 || draft.KeptSteps[0].ID != long.Steps[0].ID || len(draft.ReplacementSteps) != 9 {
+		t.Fatalf("unexpected adjustment draft: %+v", draft)
+	}
+	for range 2 {
+		confirmed := payload[map[string]int](t, callLearning(t, f.router, http.MethodPut, base+"/path-adjustments/"+draft.ID+"/confirm", f.owner, "", "", http.StatusOK))
+		if confirmed["path_version"] != 2 {
+			t.Fatalf("unexpected confirmation version: %+v", confirmed)
+		}
+	}
+	history := f.versions(t)
+	if len(history) != 2 || len(history[0].Steps) != 10 || history[0].Steps[0] != draft.KeptSteps[0] || !reflect.DeepEqual(history[1:], initial) {
+		t.Fatalf("adjusted path lost the completed stage or prior version: %+v", history)
+	}
+	replay := payload[repository.Completion](t, callLearning(t, f.router, http.MethodPut, completionPath, f.owner, "", "", http.StatusOK))
+	if replay != completion || f.home(t).TotalXP != 10 || f.calls.Load() != 3 {
+		t.Fatal("replaying goal creation, confirmation or completion had unexpected side effects")
+	}
 }
 
 func TestPathAdjustmentsPreserveCompletedProgressThroughRouter(t *testing.T) {
