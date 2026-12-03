@@ -62,7 +62,7 @@ export function Roadmap({ goal, initialStepID, onLearn, onNew, onLearnHistory, o
   return <section className="roadmap-view">
     <div className="path-overview">
       <div className="path-overview-copy">
-        <span className="section-kicker"><Icon name="route" size={16} />当前目标<span className="path-current-version">第 {goal.path_version} 版</span></span>
+        <span className="section-kicker"><Icon name="route" size={16} />路径第 {goal.path_version} 版</span>
         <h2>{goal.title}</h2>
       </div>
       <Progress goal={goal} />

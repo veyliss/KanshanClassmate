@@ -161,12 +161,6 @@ a { color: var(--accent); text-underline-offset: .2em; }
 .other-goals button { display: flex; align-items: center; gap: 12px; width: 100%; border-width: 0 0 1px; border-radius: 0; padding: 13px 2px; text-align: left; }
 .other-goals button strong { overflow-wrap: anywhere; flex: 1; }
 .other-goals button > span { flex-shrink: 0; color: var(--muted); font-size: .74rem; }
-.goal-picker, .goal-context-link { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: min(42vw, 320px); color: var(--accent); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px; font-size: .82rem; }
-.goal-context-link span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.goal-context-short { display: none; }
-.goal-picker { position: relative; }
-.goal-picker select { width: 100%; max-width: 100%; appearance: none; color: var(--ink); border: 0; background: transparent; padding-right: 16px; font-size: inherit; text-overflow: ellipsis; }
-.goal-picker > svg:last-child { position: absolute; right: 10px; pointer-events: none; }
 .path-overview { display: grid; align-items: center; grid-template-columns: minmax(0, 1.7fr) minmax(170px, 1fr); gap: 32px; background: #eaf0e4; border-color: #d0ddcb; }
 .section-kicker { display: flex; align-items: center; gap: 7px; font-size: .75rem; font-weight: 550; color: var(--accent); }
 .path-overview h2 { margin: 7px 0 0; font: 700 clamp(1.55rem, 2.5vw, 2.25rem)/1.45 var(--display); overflow-wrap: anywhere; }
@@ -289,7 +283,6 @@ a { color: var(--accent); text-underline-offset: .2em; }
   .footprint-summary { display: grid; grid-template-columns: 1fr auto; margin-top: 19px; gap: 10px; }
   .footprint-summary dl { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; padding-right: 12px; }
   .footprint-summary > button { grid-column: 2; grid-row: 1; }
-  .goal-picker, .goal-context-link { max-width: min(46vw, 280px); font-size: .75rem; }
   .path-overview { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .roadmap-view > .section-heading { margin: 15px 0 10px; }
   .roadmap li { gap: 10px; }

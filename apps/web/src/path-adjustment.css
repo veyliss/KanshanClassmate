@@ -1,4 +1,3 @@
-.path-current-version { display: inline-block; margin-left: 5px; padding: 2px 7px; border-radius: 5px; color: #315d43; background: #dce9d6; font-size: .68rem; white-space: nowrap; }
 .path-adjustment { min-width: 0; margin-top: 23px; color: var(--ink, #193d34); }
 .path-current-reason { padding: 13px 0 19px; border-top: 1px solid var(--line, #d9e1d7); }
 .path-current-reason > span { color: var(--accent, #216555); font-size: .77rem; font-weight: 550; }

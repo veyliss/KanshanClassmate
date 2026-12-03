@@ -16,7 +16,8 @@ type Props = {
   readingPositions: Map<string, ConversationReading>
   onOpenPartner: () => void
   headerLeading?: ReactNode
-  headerActions?: ReactNode
+  goalContext?: ReactNode
+  onOpenPath: () => void
   focusVersion: number
   goal: Goal
   step: Step
@@ -42,7 +43,7 @@ function readDraft(key: string) {
 }
 
 export function Learn({
-  readingPositions, onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState,
+  readingPositions, onOpenPartner, headerLeading, goalContext, onOpenPath, focusVersion, goal, step, onState,
   onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview, onRestCommitted,
   historicalVersion, retired,
 }: Props) {
@@ -329,21 +330,26 @@ export function Learn({
               {goal.steps.map(item => <i key={item.id} data-current={item.id === step.id} data-done={item.completed} />)}
             </span>
           </div>
-          <h1 className="learning-space-stage-heading">
-            <button type="button" aria-expanded={stageOpen} aria-controls="learning-stage-details"
-              title={`阶段详情 · ${stage}`} onClick={() => {
-                const label = headingText.current
-                setTitleClipped(!!label && (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight))
-                setStageOpen(!stageOpen)
-              }}>
-              <span ref={headingText}>{stage}</span><Icon name="chevronDown" size={15} />
-            </button>
-          </h1>
+          <div className="learning-space-heading">
+            {goalContext}
+            <h1 className="learning-space-stage-heading">
+              <button type="button" aria-expanded={stageOpen} aria-controls="learning-stage-details"
+                title={`阶段详情 · ${stage}`} onClick={() => {
+                  const label = headingText.current
+                  setTitleClipped(!!label && (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight))
+                  setStageOpen(!stageOpen)
+                }}>
+                <span ref={headingText}>{stage}</span><Icon name="chevronDown" size={15} />
+              </button>
+            </h1>
+          </div>
           <div className="learning-space-header-tools">
             <button type="button" className="knowledge-cards-entry" onClick={() => knowledge.showIndex()} aria-haspopup="dialog">
               <Icon name="book" size={15} /><span>知识卡片</span>
             </button>
-            {headerActions}
+            <button type="button" className="learning-space-goal-path" aria-label={`查看学习路径：${goal.title}`} onClick={onOpenPath}>
+              <Icon name="route" size={15} /><span>路径</span>
+            </button>
             {!retired && <button type="button" className="learning-space-complete" onClick={onComplete}
               disabled={step.completed || completing || streaming}
               title={step.completed ? '已完成' : completing ? '保存中…' : '完成阶段'}>

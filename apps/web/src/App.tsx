@@ -16,6 +16,7 @@ import {
   type PathVersion,
 } from './api'
 import { GoalForm } from './GoalForm'
+import { LearningGoalContext, PathGoalList } from './GoalNavigation'
 import { Cover, FootprintSummary, Progress, Roadmap } from './StudyOverview'
 import { Icon } from './Icon'
 import { navigation, Sidebar, MobilePartnerButton, PartnerDialog, viewFromURL, type View } from './WorkspaceNavigation'
@@ -40,7 +41,7 @@ function readPending(): { title: string; key: string } | null {
   }
 }
 
-function savedSelection(key: 'goalID' | 'stepID'): string | null {
+function savedSelection(key: 'goalID' | 'roadmapGoalID' | 'stepID'): string | null {
   const value = history.state?.kanshan?.[key]
   return typeof value === 'string' ? value : null
 }
@@ -60,6 +61,7 @@ export function App() {
   const [view, setView] = useState<View>(viewFromURL)
   const [home, setHome] = useState<Home | null>(null)
   const [goalID, setGoalID] = useState(() => savedSelection('goalID'))
+  const [roadmapGoalID, setRoadmapGoalID] = useState(() => savedSelection('roadmapGoalID'))
   const [stepID, setStepID] = useState(() => savedSelection('stepID'))
   const [selectedVersion, setSelectedVersion] = useState(savedPathVersion)
   const [historicalLesson, setHistoricalLesson] = useState<HistoricalLesson | null>(null)
@@ -83,6 +85,8 @@ export function App() {
   const promptID = useRef(0)
   const goalInput = useRef<HTMLTextAreaElement>(null)
   const workspace = useRef<HTMLElement>(null)
+  const learningGoalTrigger = useRef<HTMLButtonElement>(null)
+  const restoreGoalFocus = useRef(false)
   const conversationReading = useRef(new Map<string, ConversationReading>())
   const previousView = useRef(view)
   const focusSettings = useRef(false)
@@ -95,6 +99,7 @@ export function App() {
   const continuationRequest = useRef(0)
   const renderedSession = getSessionRevision()
   const goal = home?.goals.find(item => item.id === goalID) || home?.goals.find(item => item.id === home.current_goal_id) || null
+  const roadmapGoal = home?.goals.find(item => item.id === roadmapGoalID) || goal
   const nextStep = goal?.steps.find(item => !item.completed)
   const selectedStep = goal?.steps.find(item => item.id === stepID)
   const historyGoalID = view === 'learn' && goal && goal.id === goalID && stepID && (selectedVersion !== null || !selectedStep) ? goal.id : null
@@ -133,6 +138,7 @@ export function App() {
     homeRequest.current += 1
     setHome(null)
     setGoalID(null)
+    setRoadmapGoalID(null)
     setStepID(null)
     setSelectedVersion(null)
     setHistoricalLesson(null)
@@ -143,6 +149,7 @@ export function App() {
     setCreating(false)
     setCompleting(false)
     pending.current = null
+    restoreGoalFocus.current = false
     conversationReading.current = new Map()
     try {
       sessionStorage.removeItem(pendingKey)
@@ -150,7 +157,7 @@ export function App() {
         if (key.startsWith('kanshan.draft.')) sessionStorage.removeItem(key)
       }
     } catch { /* Recovery also works when draft storage is unavailable. */ }
-    history.replaceState({ ...history.state, kanshan: { goalID: null, stepID: null, reviewID: null, pathVersion: null } }, '')
+    history.replaceState({ ...history.state, kanshan: { goalID: null, roadmapGoalID: null, stepID: null, reviewID: null, pathVersion: null } }, '')
     navigate('home')
     setNotice('正在重新建立本次访问…')
     setLoading(true)
@@ -162,6 +169,7 @@ export function App() {
     const restore = () => {
       const review = restoredReviewID(history.state, viewFromURL())
       setGoalID(savedSelection('goalID'))
+      setRoadmapGoalID(savedSelection('roadmapGoalID'))
       setStepID(savedSelection('stepID'))
       setSelectedVersion(savedPathVersion())
       setHistoricalLesson(null)
@@ -186,10 +194,17 @@ export function App() {
   useEffect(() => {
     if (!home) return
     history.replaceState({ ...history.state, kanshan: {
-      goalID: goal?.id ?? null, stepID, reviewID: view === 'learn' ? reviewID : null,
+      goalID: goal?.id ?? null, roadmapGoalID, stepID, reviewID: view === 'learn' ? reviewID : null,
       pathVersion: view === 'learn' ? selectedVersion : null,
     } }, '')
-  }, [home, goal?.id, stepID, reviewID, selectedVersion, view])
+  }, [home, goal?.id, roadmapGoalID, stepID, reviewID, selectedVersion, view])
+
+  useEffect(() => {
+    if (!restoreGoalFocus.current) return
+    restoreGoalFocus.current = false
+    const destination = learningGoalTrigger.current ?? workspace.current
+    if (view === 'learn') destination?.focus({ preventScroll: true })
+  }, [goal?.id, view])
 
   useEffect(() => {
     if (goalInput.current && goalFocus !== handledGoalFocus.current) {
@@ -433,15 +448,15 @@ export function App() {
   }
 
   function openRoadmap(id: string) {
-    if (id !== goal?.id) selectGoal(id)
+    setRoadmapGoalID(id)
     navigate('roadmap')
   }
 
   async function refreshPath(id: string) {
     const navigation = navigationVersion.current
-    const data = await loadHome(id, navigation)
+    const data = await loadHome()
     if (!data) throw new Error('学习进度正在更新，请再读取一次。')
-    if (navigation !== navigationVersion.current) return
+    if (navigation !== navigationVersion.current || id !== goal?.id) return
     const updated = data.goals.find(item => item.id === id)
     setStepID(updated?.steps.find(item => !item.completed)?.id ?? null)
     setSelectedVersion(null)
@@ -488,7 +503,7 @@ export function App() {
           setStepID(null)
           setSelectedVersion(null)
           setHistoricalLesson(null)
-          navigate('roadmap')
+          openRoadmap(created.id)
         }
         setState('curious')
       }
@@ -569,20 +584,12 @@ export function App() {
   const goalForm = <GoalForm title={title} onTitle={value => { setTitle(value); setGoalError('') }} onSubmit={createGoal} creating={creating}
     inputRef={goalInput} error={goalError} />
   const isLearning = view === 'learn' && !loading && !!step
-  const showPicker = !!goal && (view === 'learn' || (view === 'roadmap' && (home?.goals.length ?? 0) > 1))
-  const goalPicker = showPicker && home && goal && (home.goals.length > 1 ? (
-    <label className="goal-picker"><Icon name="flag" size={15} />
-      <span className="visually-hidden">当前目标</span>
-      <span className="goal-context-short" aria-hidden="true">换目标</span>
-      <select value={goal.id} onChange={event => selectGoal(event.target.value)}>
-        {home.goals.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-      </select><Icon name="chevronDown" size={13} />
-    </label>
-  ) : (
-    <button className="goal-context-link" aria-label={'查看学习路径：' + goal.title} title={goal.title} onClick={() => openRoadmap(goal.id)}>
-      <Icon name="route" size={16} /><span>{goal.title}</span><span className="goal-context-short" aria-hidden="true">路径</span><Icon name="chevronRight" size={13} />
-    </button>
-  ))
+  const learningGoalContext = view === 'learn' && home && goal && (
+    <LearningGoalContext goal={goal} goals={home.goals} triggerRef={learningGoalTrigger} onSelect={id => {
+      restoreGoalFocus.current = true
+      selectGoal(id)
+    }} />
+  )
   const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(today)
 
   return (
@@ -593,7 +600,7 @@ export function App() {
         {!isLearning && <header className="page-heading">
           <h1>{navigation.find(item => item.id === view)?.name}</h1>
           <div className="page-tools">
-            {goalPicker || (<time dateTime={today.toLocaleDateString('en-CA')}><Icon name="calendar" size={16} />{date}</time>)}
+            {learningGoalContext || (<time dateTime={today.toLocaleDateString('en-CA')}><Icon name="calendar" size={16} />{date}</time>)}
             <MobilePartnerButton openPartner={() => setPartnerOpen(true)} />
           </div>
         </header>}
@@ -645,17 +652,22 @@ export function App() {
               </section>}
               <FootprintSummary home={home} onOpen={() => navigate('growth')} />
             </div>}
-            {view === 'roadmap' && (goal
-              ? <Roadmap key={goal.id} goal={goal} initialStepID={stepID} onLearn={beginLearning} onNew={newGoal}
-                onLearnHistory={(id, path) => openPathVersion(goal, id, path)}
-                onPathChanged={() => refreshPath(goal.id)} onUnauthorized={recoverSession} />
+            {view === 'roadmap' && (roadmapGoal
+              ? <>
+                {home.goals.length > 1 && <PathGoalList goals={home.goals} selectedID={roadmapGoal.id} onSelect={openRoadmap} />}
+                <Roadmap key={roadmapGoal.id} goal={roadmapGoal} initialStepID={roadmapGoal.id === goal?.id ? stepID : null}
+                  onLearn={id => openLesson(roadmapGoal.id, id)} onNew={newGoal}
+                  onLearnHistory={(id, path) => openPathVersion(roadmapGoal, id, path)}
+                  onPathChanged={() => refreshPath(roadmapGoal.id)} onUnauthorized={recoverSession} />
+              </>
               : <><div className="empty-intro"><Icon name="route" size={26} /><div><h2>第一条路径，从目标开始</h2><p>生成后，你可以在这里选择阶段、查看进度。</p></div></div>{goalForm}</>)}
             {view === 'learn' && (lessonGoal && step
               ? <Learn key={lessonGoal.conversation_id} readingPositions={conversationReading.current}
                 onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
                 reviewID={reviewID} onExitReview={() => { navigationVersion.current += 1; setReviewID(null) }}
                 headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
-                headerActions={goalPicker} goal={lessonGoal} step={step} onState={next => { if (renderedSession === getSessionRevision()) setState(next) }} onUnauthorized={recoverSession}
+                goalContext={learningGoalContext} onOpenPath={() => openRoadmap(lessonGoal.id)}
+                goal={lessonGoal} step={step} onState={next => { if (renderedSession === getSessionRevision()) setState(next) }} onUnauthorized={recoverSession}
                 historicalVersion={historicalPath?.version} retired={!!historicalPath && !selectedStep}
                 completing={completing} onComplete={() => void completeStep()}
                 onRestCommitted={() => { if (renderedSession === getSessionRevision()) companion.refresh(true) }} />
