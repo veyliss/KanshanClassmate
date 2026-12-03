@@ -34,6 +34,9 @@ var learningPathVersionsSchema string
 //go:embed 008_message_reply_reference.sql
 var messageReplyReferenceSchema string
 
+//go:embed 009_source_knowledge_base.sql
+var sourceKnowledgeBaseSchema string
+
 // Apply installs the schema and its version together in one transaction.
 func Apply(ctx context.Context, db *sql.DB) (err error) {
 	conn, err := db.Conn(ctx)
@@ -41,7 +44,10 @@ func Apply(ctx context.Context, db *sql.DB) (err error) {
 		return err
 	}
 	defer conn.Close()
-	steps := []string{initialSchema, memoryContextSchema, messageStepSchema, knowledgeCardsSchema, reviewTasksSchema, companionSettingsSchema, learningPathVersionsSchema, messageReplyReferenceSchema}
+	steps := []string{
+		initialSchema, memoryContextSchema, messageStepSchema, knowledgeCardsSchema, reviewTasksSchema,
+		companionSettingsSchema, learningPathVersionsSchema, messageReplyReferenceSchema, sourceKnowledgeBaseSchema,
+	}
 	var version int
 	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err

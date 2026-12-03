@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,12 +25,13 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 type Client struct {
-	BaseURL      string
-	APIKey       string
-	Model        string
-	ZhihuBaseURL string
-	ZhihuSecret  string
-	HTTPClient   *http.Client
+	BaseURL                string
+	APIKey                 string
+	Model                  string
+	ZhihuBaseURL           string
+	ZhihuSecret            string
+	HTTPClient             *http.Client
+	teachingKnowledgeBases []teachingKnowledgeBase
 }
 
 func FromEnv() *Client {
@@ -38,6 +40,11 @@ func FromEnv() *Client {
 		Model: os.Getenv("LLM_MODEL"), ZhihuSecret: os.Getenv("ZHIHU_ACCESS_SECRET"),
 		ZhihuBaseURL: os.Getenv("ZHIHU_BASE_URL"),
 	}
+	bases, err := parseTeachingKnowledgeBases(os.Getenv("ZHIHU_TEACHING_KNOWLEDGE_BASES"))
+	if err != nil {
+		log.Print("ZHIHU_TEACHING_KNOWLEDGE_BASES invalid; teaching knowledge search disabled")
+	}
+	client.teachingKnowledgeBases = bases
 	if key := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); key != "" {
 		client.BaseURL = "https://" + deepSeekHost
 		client.APIKey = key

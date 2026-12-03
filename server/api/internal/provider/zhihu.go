@@ -23,17 +23,19 @@ const (
 )
 
 type Source struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Excerpt  string `json:"excerpt"`
-	URL      string `json:"url"`
-	Provider string `json:"provider"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Excerpt       string `json:"excerpt"`
+	URL           string `json:"url"`
+	Provider      string `json:"provider"`
+	KnowledgeBase string `json:"knowledge_base,omitempty"`
 }
 
 type SourceSearchOptions struct {
-	Query      string
-	ZhihuOnly  bool
-	IncludeWeb bool
+	Query          string
+	ZhihuOnly      bool
+	IncludeWeb     bool
+	KnowledgeTopic string
 }
 
 func (c *Client) Search(ctx context.Context, query string) ([]Source, error) {
@@ -41,20 +43,42 @@ func (c *Client) Search(ctx context.Context, query string) ([]Source, error) {
 }
 
 func (c *Client) SearchSources(ctx context.Context, options SourceSearchOptions) ([]Source, error) {
-	if c == nil {
-		return nil, &Error{"zhihu_not_configured", "知乎检索尚未配置，请在服务端设置 Access Secret。"}
-	}
-	client, err := zhihu.New(zhihu.Config{
-		BaseURL: c.ZhihuBaseURL, AccessSecret: c.ZhihuSecret,
-		Timeout: sourceSearchTimeout, HTTPClient: c.HTTPClient,
-	})
+	client, err := c.zhihuSearchClient()
 	if err != nil {
-		return nil, searchError(err)
+		return nil, err
 	}
 	searchCtx, cancel := context.WithTimeout(ctx, sourceSearchTimeout)
 	defer cancel()
+
+	var knowledgeResults chan []Source
+	if selected := selectTeachingKnowledgeBases(c.teachingKnowledgeBases, options); len(selected) > 0 {
+		knowledgeResults = make(chan []Source, 1)
+		go func() {
+			knowledgeResults <- searchKnowledgeSources(searchCtx, client, options.Query, selected)
+		}()
+	}
+
+	sources, publicErr := searchPublicSources(searchCtx, client, options)
+	if knowledgeResults != nil {
+		select {
+		case knowledge := <-knowledgeResults:
+			sources = mergeKnowledgeSources(sources, knowledge)
+		case <-ctx.Done():
+			return nil, searchError(ctx.Err())
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, searchError(ctx.Err())
+	}
+	if len(sources) > 0 {
+		return sources, nil
+	}
+	return sources, publicErr
+}
+
+func searchPublicSources(ctx context.Context, client *zhihu.Client, options SourceSearchOptions) ([]Source, error) {
 	started := time.Now()
-	result, err := client.SearchZhihu(searchCtx, zhihu.SearchOptions{Query: options.Query, Count: 10})
+	result, err := client.SearchZhihu(ctx, zhihu.SearchOptions{Query: options.Query, Count: 10})
 	if err != nil {
 		failure := searchError(err)
 		logSourceSearch("zhihu_search", started, 0, 0, 0, failure)
@@ -67,11 +91,11 @@ func (c *Client) SearchSources(ctx context.Context, options SourceSearchOptions)
 
 	if !options.ZhihuOnly && (options.IncludeWeb || len(sources) < minimumZhihuSources) {
 		started = time.Now()
-		web, err := client.SearchGlobal(searchCtx, zhihu.GlobalSearchOptions{Query: options.Query, Count: 5})
+		web, err := client.SearchGlobal(ctx, zhihu.GlobalSearchOptions{Query: options.Query, Count: 5})
 		if err != nil {
 			failure := searchError(err)
 			logSourceSearch("global_search", started, 0, 0, len(sources), failure)
-			if len(sources) == 0 || ctx.Err() != nil {
+			if len(sources) == 0 {
 				return nil, failure
 			}
 			return sources, nil

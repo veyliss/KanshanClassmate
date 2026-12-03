@@ -11,6 +11,7 @@ import (
 
 	"kanshan.local/api/internal/provider"
 	"kanshan.local/api/internal/repository"
+	"kanshan.local/api/internal/zhihu"
 )
 
 // Intercept the configured upstreams while exercising the real router and HTTP clients.
@@ -33,12 +34,25 @@ func TestDeepSeekPlanAndTeachingWithSearchSources(t *testing.T) {
 	t.Setenv("LLM_MODEL", "legacy-model")
 	t.Setenv("ZHIHU_BASE_URL", "https://developer.zhihu.com")
 	t.Setenv("ZHIHU_ACCESS_SECRET", "zhihu-test-key")
+	t.Setenv("ZHIHU_TEACHING_KNOWLEDGE_BASES", `[{"id":"1001","name":"曝光专题","keywords":["摄影","快门"]},{"id":"2001","name":"其他专题","keywords":["Python"]}]`)
 
 	const zhihuURL = "https://www.zhihu.com/question/123?utm_source=fixture"
 	const webURL = "https://docs.example.org/photos/shutter"
+	const knowledgeURL = "https://docs.example.org/photos/exposure-notes?utm_source=fixture#s1"
 	client := provider.FromEnv()
 	client.HTTPClient = &http.Client{Transport: upstreamFixture(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Host == "developer.zhihu.com" {
+			if r.URL.Path == "/api/v1/knowledge/search" {
+				var options zhihu.KnowledgeSearchOptions
+				if err := json.NewDecoder(r.Body).Decode(&options); err != nil || r.Method != http.MethodPost ||
+					r.Header.Get("Authorization") != "Bearer zhihu-test-key" || r.Header.Get("X-Request-Timestamp") == "" ||
+					options.Query != "快门 人会糊" || options.Limit != 4 || len(options.RecallScopes) != 0 ||
+					len(options.KnowledgeBaseIDs) != 1 || options.KnowledgeBaseIDs[0] != "1001" {
+					t.Errorf("unexpected teaching knowledge search: %+v", options)
+				}
+				fmt.Fprintf(w, `{"Code":0,"Data":{"Items":[{"KnowledgeBaseID":"1001","DocName":"快门实验笔记","Content":["拍摄走动的人","比较两种快门设置"],"OriginUrl":%q}]}}`, knowledgeURL)
+				return
+			}
 			query := r.URL.Query()
 			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer zhihu-test-key" ||
 				r.Header.Get("X-Request-Timestamp") == "" || query.Get("Query") != "快门 人会糊" {
@@ -82,7 +96,7 @@ func TestDeepSeekPlanAndTeachingWithSearchSources(t *testing.T) {
 		if body.ResponseFormat != nil || r.Header.Get("Accept") != "text/event-stream" || len(body.Messages) < 3 {
 			t.Fatal("missing teaching context or incorrect streaming mode")
 		}
-		for _, value := range []string{"快门控制曝光时间", "使用较短的曝光时间", "www.zhihu.com", "docs.example.org"} {
+		for _, value := range []string{"快门控制曝光时间", "使用较短的曝光时间", "www.zhihu.com", "docs.example.org", `"citation":3`, `"knowledge_base":"曝光专题"`, `拍摄走动的人\n\n比较两种快门设置`} {
 			if !strings.Contains(body.Messages[1].Content, value) {
 				t.Fatalf("missing %q in the teaching context: %s", value, body.Messages[1].Content)
 			}
@@ -92,7 +106,7 @@ func TestDeepSeekPlanAndTeachingWithSearchSources(t *testing.T) {
 
 data: {"choices":[{"delta":{"content":"观察移动的人，"}}]}
 
-data: {"choices":[{"delta":{"content":"画面会怎样？"},"finish_reason":"stop"}]}
+data: {"choices":[{"delta":{"content":"试着比较两次曝光 [3]。"},"finish_reason":"stop"}]}
 
 data: [DONE]
 
@@ -113,16 +127,20 @@ data: [DONE]
 	path := "/conversations/" + goal.ConversationID + "/messages"
 	stream := callLearning(t, router, "POST", path, session, `{"content":"为什么人会糊？"}`, "lesson", 200).Body.String()
 	if strings.Count(stream, "event: delta") != 2 || !strings.Contains(stream, "event: done") || strings.Contains(stream, "internal-only") ||
-		!strings.Contains(stream, zhihuURL) || !strings.Contains(stream, webURL) || strings.Contains(stream, "重复的夜景拍摄") {
+		!strings.Contains(stream, zhihuURL) || !strings.Contains(stream, webURL) || !strings.Contains(stream, knowledgeURL) ||
+		!strings.Contains(stream, `"knowledge_base":"曝光专题"`) || strings.Contains(stream, "重复的夜景拍摄") {
 		t.Fatal("incomplete teaching stream or reasoning exposed")
 	}
 	messages := payload[[]repository.ChatMessage](t, callLearning(t, router, "GET", path, session, "", "", 200))
-	if len(messages) != 2 || messages[1].Content != "观察移动的人，画面会怎样？" || len(messages[1].Sources) != 2 {
+	if len(messages) != 2 || messages[1].Content != "观察移动的人，试着比较两次曝光 [3]。" || len(messages[1].Sources) != 3 {
 		t.Fatalf("teaching reply and its sources were not saved: %+v", messages)
 	}
-	for i, expected := range []string{zhihuURL, webURL} {
+	for i, expected := range []string{zhihuURL, webURL, knowledgeURL} {
 		if source := messages[1].Sources[i]; source.URL != expected || source.Provider != "zhihu" {
 			t.Fatalf("source lost publisher or retrieval provider: %+v", source)
 		}
+	}
+	if got := messages[1].Sources[2]; got.KnowledgeBase != "曝光专题" || got.Excerpt != "拍摄走动的人\n\n比较两种快门设置" {
+		t.Fatalf("knowledge source lost its attribution or excerpt: %+v", got)
 	}
 }

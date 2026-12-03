@@ -188,6 +188,7 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 		query := lessonSearchQuery(lesson, history, input)
 		sources, err := api.teacher.SearchSources(ctx, provider.SourceSearchOptions{
 			Query: query, ZhihuOnly: intent.zhihuOnly, IncludeWeb: intent.includeWeb,
+			KnowledgeTopic: strings.TrimSpace(lesson.Goal + " " + lesson.Stage),
 		})
 		if err != nil {
 			return nil, err

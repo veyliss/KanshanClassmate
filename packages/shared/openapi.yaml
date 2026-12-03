@@ -154,6 +154,78 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '409': {$ref: '#/components/responses/Conflict'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /goals/{goal_id}/zhihu-questions:
+    parameters:
+      - name: goal_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+      - name: step_id
+        in: query
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    get:
+      operationId: listTopicQuestions
+      summary: 根据学习阶段推荐知乎问题
+      description: 目标和阶段须归属当前用户。检索使用该目标与阶段的主题，返回的原文链接保留溯源参数。
+      responses:
+        '200':
+          description: 推荐问题，没有可展示的问题时返回空数组
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [questions]
+                properties:
+                  questions:
+                    type: array
+                    maxItems: 5
+                    items: {$ref: '#/components/schemas/TopicQuestion'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /goals/{goal_id}/zhihu-questions/{question_id}/answers:
+    parameters:
+      - name: goal_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+      - name: question_id
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[1-9][0-9]{0,19}$'}
+      - name: step_id
+        in: query
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+      - name: offset
+        in: query
+        schema: {type: integer, minimum: 0, maximum: 9007199254740991, default: 0}
+    get:
+      operationId: listTopicQuestionAnswers
+      summary: 按需读取一个知乎问题的回答摘要
+      description: 使用知乎返回的摘要及原文链接。每次请求一页，有更多结果时使用 next_offset 继续，即使本页摘要为空。
+      responses:
+        '200':
+          description: 本页可展示的摘要，next_offset 为 null 时已到末页
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [answers, next_offset]
+                properties:
+                  answers:
+                    type: array
+                    maxItems: 5
+                    items: {$ref: '#/components/schemas/TopicAnswer'}
+                  next_offset: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740991}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /goals/{goal_id}/path-versions:
     parameters:
       - name: goal_id
@@ -676,23 +748,47 @@ components:
           maxItems: 5
           description: 按新顺序替换未完成阶段，与 kept_steps 合计为 3 至 5 个阶段。
           items: {$ref: '#/components/schemas/PathDraftStep'}
+    OriginalURL:
+      type: string
+      format: iri
+      pattern: '^[Hh][Tt][Tt][Pp][Ss]://'
+      description: 经过校验的原文 HTTPS 链接，保留路径、查询参数和定位片段。
+    TopicQuestion:
+      type: object
+      required: [id, title, url]
+      properties:
+        id: {type: string, pattern: '^[1-9][0-9]{0,19}$'}
+        title: {type: string, minLength: 1}
+        url: {$ref: '#/components/schemas/OriginalURL'}
+    TopicAnswer:
+      type: object
+      required: [id, excerpt, url]
+      properties:
+        id: {type: string, pattern: '^[1-9][0-9]{0,19}$'}
+        excerpt: {type: string, minLength: 1}
+        url: {$ref: '#/components/schemas/OriginalURL'}
     Source:
       type: object
-      description: 由知乎站内或全网搜索结果整理。摘要可为空，发布站点取自原文 URL 的 hostname。
+      description: 教学引用的公开检索结果或专题知识库片段。来源顺序对应讲解中的引用序号。
       required: [id, title, excerpt, url, provider]
       properties:
         id: {$ref: '#/components/schemas/Id'}
-        title: {type: string, minLength: 1}
+        title: {type: string, minLength: 1, description: 原文标题或知识库文档名。}
         excerpt: {type: string}
         url:
-          type: string
-          format: iri
-          pattern: '^[Hh][Tt][Tt][Pp][Ss]://'
-          description: 经过校验的原文 HTTPS 链接，保留路径、查询参数和定位片段。
+          anyOf:
+            - {$ref: '#/components/schemas/OriginalURL'}
+            - {const: ''}
+          description: 知识库片段没有有效的 HTTPS 原文链接时为空字符串。
         provider:
           type: string
           const: zhihu
           description: 提供检索的服务。来源发布站点以原文 URL 为准。
+        knowledge_base: {type: string, minLength: 1, description: 专题知识库的配置名称。}
+      if:
+        properties: {url: {const: ''}}
+      then:
+        required: [knowledge_base]
     Message:
       type: object
       required: [id, request_id, role, content, status, sources, created_at]

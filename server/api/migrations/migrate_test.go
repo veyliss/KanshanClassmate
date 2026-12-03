@@ -42,7 +42,7 @@ func TestUpgradeExistingVersionOneMemory(t *testing.T) {
 	if err = db.QueryRowContext(ctx, "SELECT step_id FROM messages WHERE id='old'").Scan(&legacyStep); err != nil {
 		t.Fatal(err)
 	}
-	if version != 8 || after != 0 || content != "先举例" || legacyStep.Valid {
+	if version != 9 || after != 0 || content != "先举例" || legacyStep.Valid {
 		t.Fatalf("unexpected upgraded data: %d %d %q", version, after, content)
 	}
 }
@@ -83,8 +83,13 @@ func TestUpgradeVersionThreePreservesCardSourceMessages(t *testing.T) {
 	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM source_refs WHERE message_id='legacy'").Scan(&references); err != nil {
 		t.Fatal(err)
 	}
-	if version != 8 || content != "旧回复正文" || stepID.Valid || replyToID.Valid || references != 1 {
+	if version != 9 || content != "旧回复正文" || stepID.Valid || replyToID.Valid || references != 1 {
 		t.Fatalf("upgraded history changed: version=%d content=%q step=%v reply_to=%v references=%d", version, content, stepID, replyToID, references)
+	}
+	var sourceURL, knowledgeBase string
+	if err = db.QueryRowContext(ctx, "SELECT url,knowledge_base FROM source_refs WHERE id='ref'").Scan(&sourceURL, &knowledgeBase); err != nil ||
+		sourceURL != "https://www.zhihu.com/question/1" || knowledgeBase != "" {
+		t.Fatalf("upgraded source changed: %q %q %v", sourceURL, knowledgeBase, err)
 	}
 	if _, err = db.ExecContext(ctx, "INSERT INTO knowledge_cards(id,message_id,title) VALUES('card','legacy','学 Go')"); err != nil {
 		t.Fatal(err)

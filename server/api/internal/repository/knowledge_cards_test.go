@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"kanshan.local/api/internal/provider"
 )
 
 func knowledgeCardFixture(t *testing.T) (*sql.DB, string, string) {
@@ -148,6 +150,36 @@ func TestKnowledgeCardsRejectUnownedOrUnfinishedMessages(t *testing.T) {
 	cards, err := ListKnowledgeCards(t.Context(), db, "learner", "")
 	if err != nil || cards == nil || len(cards) != 0 {
 		t.Fatalf("rejected saves left records: %+v %v", cards, err)
+	}
+}
+
+func TestLibrarySourcesKeepTheirOrderInHistoryAndCards(t *testing.T) {
+	db, _, _ := knowledgeCardFixture(t)
+	ctx := t.Context()
+	sources := []provider.Source{
+		{Title: "无缓冲通道讲义", Excerpt: "发送等待读取。", KnowledgeBase: "Go 并发专题", Provider: "zhihu"},
+		{Title: "Go 语言规范", Excerpt: "通道类型。", URL: "https://go.dev/ref/spec?utm_medium=library#Channel_types", KnowledgeBase: "Go 并发专题", Provider: "zhihu"},
+	}
+	if err := SaveChatSources(ctx, db, "answer", sources); err != nil {
+		t.Fatal(err)
+	}
+	history, err := ChatHistory(ctx, db, "learner", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []provider.Source
+	for _, message := range history {
+		if message.ID == "answer" {
+			saved = message.Sources
+			break
+		}
+	}
+	if len(saved) != 4 || saved[0].KnowledgeBase != "" || !reflect.DeepEqual(saved[2:], sources) {
+		t.Fatalf("history lost source order or evidence: %+v", saved)
+	}
+	card, err := SaveKnowledgeCard(ctx, db, "learner", "answer")
+	if err != nil || !reflect.DeepEqual(card.Sources, saved) {
+		t.Fatalf("card lost the original citations: %+v %v", card.Sources, err)
 	}
 }
 

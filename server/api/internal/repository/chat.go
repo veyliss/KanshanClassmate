@@ -47,7 +47,7 @@ func chatGoal(ctx context.Context, tx *sql.Tx, userID, conversationID string) (s
 // Reading messages and sources in one query keeps their state consistent at the point of the snapshot.
 func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) ([]ChatMessage, error) {
 	query := `SELECT m.id,m.request_id,COALESCE(m.step_id,''),COALESCE(m.reply_to_id,''),m.role,m.content,m.status,COALESCE(m.companion_state,''),
-		strftime('%Y-%m-%dT%H:%M:%SZ',m.created_at),s.id,s.title,s.excerpt,s.url
+		strftime('%Y-%m-%dT%H:%M:%SZ',m.created_at),s.id,s.title,s.excerpt,s.url,s.knowledge_base
 		FROM messages m LEFT JOIN source_refs s ON s.message_id=m.id WHERE m.conversation_id=?`
 	args := []any{conversationID}
 	if key != "" {
@@ -62,8 +62,9 @@ func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) (
 	result := []ChatMessage{}
 	for rows.Next() {
 		var m ChatMessage
-		var id, title, excerpt, link sql.NullString
-		err = rows.Scan(&m.ID, &m.RequestID, &m.StepID, &m.ReplyToID, &m.Role, &m.Content, &m.Status, &m.State, &m.CreatedAt, &id, &title, &excerpt, &link)
+		var id, title, excerpt, link, knowledgeBase sql.NullString
+		err = rows.Scan(&m.ID, &m.RequestID, &m.StepID, &m.ReplyToID, &m.Role, &m.Content, &m.Status, &m.State, &m.CreatedAt,
+			&id, &title, &excerpt, &link, &knowledgeBase)
 		if err != nil {
 			return nil, err
 		}
@@ -73,7 +74,9 @@ func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) (
 		}
 		if id.Valid {
 			last := &result[len(result)-1]
-			last.Sources = append(last.Sources, provider.Source{ID: id.String, Title: title.String, Excerpt: excerpt.String, URL: link.String, Provider: "zhihu"})
+			last.Sources = append(last.Sources, provider.Source{
+				ID: id.String, Title: title.String, Excerpt: excerpt.String, URL: link.String, Provider: "zhihu", KnowledgeBase: knowledgeBase.String,
+			})
 		}
 	}
 	return result, rows.Err()
@@ -200,7 +203,8 @@ func SaveChatSources(ctx context.Context, db *sql.DB, messageID string, sources 
 		source := &sources[i]
 		// A source can appear in several answers. Its persisted ID identifies this citation.
 		source.ID = rand.Text()
-		_, err = tx.ExecContext(ctx, "INSERT INTO source_refs(id,message_id,title,excerpt,url) VALUES(?,?,?,?,?)", source.ID, messageID, source.Title, source.Excerpt, source.URL)
+		_, err = tx.ExecContext(ctx, "INSERT INTO source_refs(id,message_id,title,excerpt,url,knowledge_base) VALUES(?,?,?,?,?,?)",
+			source.ID, messageID, source.Title, source.Excerpt, source.URL, source.KnowledgeBase)
 		if err != nil {
 			return err
 		}

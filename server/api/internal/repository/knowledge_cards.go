@@ -102,7 +102,7 @@ func ReadKnowledgeCard(ctx context.Context, db *sql.DB, userID, cardID string) (
 
 func readKnowledgeCard(ctx context.Context, reader knowledgeCardReader, userID, cardID string) (KnowledgeCard, error) {
 	card := KnowledgeCard{Sources: []provider.Source{}}
-	rows, err := reader.QueryContext(ctx, "SELECT "+knowledgeCardColumns+`,m.content,s.id,s.title,s.excerpt,s.url`+
+	rows, err := reader.QueryContext(ctx, "SELECT "+knowledgeCardColumns+`,m.content,s.id,s.title,s.excerpt,s.url,s.knowledge_base`+
 		knowledgeCardJoins+` LEFT JOIN source_refs s ON s.message_id=m.id
 		WHERE k.id=? AND c.user_id=? ORDER BY s.rowid`, cardID, userID)
 	if err != nil {
@@ -111,14 +111,16 @@ func readKnowledgeCard(ctx context.Context, reader knowledgeCardReader, userID, 
 	defer rows.Close()
 	found := false
 	for rows.Next() {
-		var id, title, excerpt, link sql.NullString
+		var id, title, excerpt, link, knowledgeBase sql.NullString
 		if err := rows.Scan(&card.ID, &card.MessageID, &card.GoalID, &card.StepID, &card.Title, &card.Excerpt, &card.CreatedAt,
-			&card.Content, &id, &title, &excerpt, &link); err != nil {
+			&card.Content, &id, &title, &excerpt, &link, &knowledgeBase); err != nil {
 			return card, err
 		}
 		found = true
 		if id.Valid {
-			card.Sources = append(card.Sources, provider.Source{ID: id.String, Title: title.String, Excerpt: excerpt.String, URL: link.String, Provider: "zhihu"})
+			card.Sources = append(card.Sources, provider.Source{
+				ID: id.String, Title: title.String, Excerpt: excerpt.String, URL: link.String, Provider: "zhihu", KnowledgeBase: knowledgeBase.String,
+			})
 		}
 	}
 	if err := rows.Err(); err != nil {

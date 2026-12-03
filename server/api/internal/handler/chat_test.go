@@ -116,7 +116,8 @@ func TestSelectedStageSurvivesRetryAndScopesSearch(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.teacher.lastPrompt[1].Content), &prompt); err != nil {
 		t.Fatal(err)
 	}
-	if prompt.Lesson.Stage != "Select" || prompt.Lesson.Task != "练习 Select" || f.teacher.lastSearch.Query != "Select" {
+	if prompt.Lesson.Stage != "Select" || prompt.Lesson.Task != "练习 Select" ||
+		f.teacher.lastSearch.Query != "Select" || f.teacher.lastSearch.KnowledgeTopic != "学 Go 并发 Select" {
 		t.Fatalf("wrong retry context: %+v %+v", prompt.Lesson, f.teacher.lastSearch)
 	}
 	messages, err := repository.ChatHistory(t.Context(), f.db, "owner", "chat")
@@ -168,6 +169,9 @@ func TestExplicitSourceRequestsUseFocusedQueries(t *testing.T) {
 			r := f.post(t, "owner", "sources", tc.input)
 			stream := r.Body.String()
 			wantSearch := tc.search.Query != ""
+			if wantSearch {
+				tc.search.KnowledgeTopic = "学 Go 并发 Channel"
+			}
 			if !strings.Contains(stream, "event: done") || !strings.Contains(stream, `"companion_state":"`+tc.state+`"`) ||
 				strings.Contains(stream, "event: sources") != wantSearch || f.teacher.lastSearch != tc.search {
 				t.Fatalf("search: %+v, want %+v; stream: %s", f.teacher.lastSearch, tc.search, stream)
