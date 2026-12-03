@@ -6,6 +6,8 @@ export type Home = { goals: Goal[]; current_goal_id: string | null; current_step
 export type Source = { id: string; title: string; excerpt: string; url: string; provider: 'zhihu' }
 export type Message = { id: string; request_id: string; step_id?: string; role: 'user' | 'assistant'; content: string; status: 'streaming' | 'completed' | 'failed'; companion_state?: CompanionState; sources: Source[]; created_at: string }
 export type Memory = { id: string; kind: 'preference' | 'learning'; content: string; updated_at: string }
+export type KnowledgeCardSummary = { id: string; message_id: string; goal_id: string; step_id?: string; title: string; excerpt: string; created_at: string }
+export type KnowledgeCard = KnowledgeCardSummary & { content: string; sources: Source[] }
 
 export class APIError extends Error {
   constructor(public status: number, public code: string, message: string, public sessionRevision = getSessionRevision()) { super(message) }

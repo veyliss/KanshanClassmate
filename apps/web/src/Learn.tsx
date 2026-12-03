@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { api, errorMessage, sourceURL, type CompanionState, type Goal, type Message, type Source, type Step } from './api'
+import { api, errorMessage, type CompanionState, type Goal, type Message, type Source, type Step } from './api'
 import { readReply } from './stream'
 import { Icon } from './Icon'
 import { ChatComposer } from './ChatComposer'
 import { MascotMark, ReplySignature } from './MascotMark'
 import { CopyButton, Markdown } from './Markdown'
+import { Sources } from './Sources'
+import { KnowledgeCards, useKnowledgeCards } from './KnowledgeCards'
 import './learn.css'
 
 type Props = { onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string } }
@@ -18,30 +20,8 @@ function readDraft(key: string) {
   try { return sessionStorage.getItem(key) || '' } catch { return '' }
 }
 
-function Sources({ sources }: { sources: Source[] }) {
-  if (!sources.length) return null
-  return (
-    <details className="learning-space-sources">
-      <summary><Icon name="book" size={15} />{sources.length} 篇知乎参考<Icon name="chevronDown" size={14} /></summary>
-      <ul>
-        {sources.map(source => {
-          const href = sourceURL(source.url)
-          return (
-            <li key={source.id}>
-              <div className="learning-space-source-heading">
-                <strong>{source.title || '知乎原文'}</strong>
-                {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`阅读原文：${source.title || '知乎原文'}`}>阅读原文</a>}
-              </div>
-              {source.excerpt && <p>{source.excerpt}</p>}
-            </li>
-          )
-        })}
-      </ul>
-    </details>
-  )
-}
-
 export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest }: Props) {
+  const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const [messages, setMessages] = useState<Message[]>([])
   const draftKey = `kanshan.draft.${goal.conversation_id}.${step.id}`
   const [draft, setDraft] = useState(() => readDraft(draftKey))
@@ -99,6 +79,11 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
   useEffect(() => {
     if (loading || focusVersion === focusHandled.current) return
     focusHandled.current = focusVersion
+    if (knowledge.open) {
+      knowledge.close()
+      const frame = requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
+      return () => cancelAnimationFrame(frame)
+    }
     composerInput.current?.focus({ preventScroll: true })
   }, [focusVersion, loading])
 
@@ -280,6 +265,9 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
             </button>
           </h1>
           <div className="learning-space-header-tools">
+            <button type="button" className="knowledge-cards-entry" onClick={() => knowledge.showIndex()} aria-haspopup="dialog">
+              <Icon name="book" size={15} /><span>知识卡片</span>
+            </button>
             {headerActions}
             <button type="button" className="learning-space-complete" onClick={onComplete}
               disabled={step.completed || completing || streaming}
@@ -334,6 +322,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
             <div className="learning-space-transcript">
               {displayedMessages.map((message, index) => {
                 const assistant = message.role === 'assistant'
+                const card = assistant && knowledge.cards.find(item => item.message_id === message.id)
                 const receiving = assistant && message.request_id === activeRequest && message.status === 'streaming' && !recovering
                 const messageKey = `${message.request_id}:${message.role}`
                 const stageChanged = allSteps && (index === 0 || displayedMessages[index - 1].step_id !== message.step_id)
@@ -354,6 +343,11 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
                           <Sources sources={message.sources} />
                           {message.request_id === emptySourcesFor && !message.sources.length && <span>这次检索暂无可用知乎来源</span>}
                           {message.content && message.status !== 'streaming' && <CopyButton label="复制回复" getText={() => message.content} />}
+                          {message.status === 'completed' && message.content.trim() && <button type="button" className="knowledge-cards-save" disabled={!card && !!knowledge.mutation}
+                              onClick={() => card ? knowledge.showCard(card.id) : void knowledge.save(message.id)}>
+                              <Icon name={card ? 'check' : 'plus'} size={14} />
+                              {card ? '查看卡片' : knowledge.mutation?.kind === 'save' && knowledge.mutation.messageID === message.id ? '正在保存…' : '保存为知识卡片'}
+                            </button>}
                         </div>
                       )}
                       {message.status === 'failed' && <p className="learning-space-message-status">这一轮已中断，可以在下方重试。</p>}
@@ -366,6 +360,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
         </div>
         {showLatest && <button className="learning-space-latest" onClick={scrollToLatest}>回到最新回复 <Icon name="chevronDown" size={14} /></button>}
       </div>
+      {!knowledge.open && knowledge.feedback && <p className={`knowledge-cards-feedback${knowledge.feedback.error ? ' is-error' : ''}`} role={knowledge.feedback.error ? 'alert' : 'status'}>{knowledge.feedback.text}</p>}
       {recovering && <p className="learning-space-recovery" role="status">正在确认上轮状态，稍后可重试或继续提问。</p>}
       {error && (
         <div className="learning-space-error" role="alert">
@@ -381,6 +376,7 @@ export function Learn({ onOpenPartner, headerLeading, headerActions, focusVersio
       )}
       <ChatComposer key={draftKey} inputRef={composerInput} draft={draft} loading={loading} streaming={streaming} recovering={recovering}
         onChange={updateDraft} onPrefill={prefill} onSend={() => void send(draft)} onPause={() => stream.current?.abort()} />
+      <KnowledgeCards goal={goal} state={knowledge} onUnauthorized={onUnauthorized} />
     </section>
   )
 }
