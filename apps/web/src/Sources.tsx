@@ -6,8 +6,8 @@ export function Sources({ sources }: { sources: Source[] }) {
   return (
     <details className="learning-space-sources">
       <summary><Icon name="book" size={15} />{sources.length} 条参考资料<Icon name="chevronDown" size={14} /></summary>
-      <ul>
-        {sources.map(source => {
+      <ol>
+        {sources.map((source, index) => {
           const href = sourceURL(source.url)
           const site = href ? new URL(href).hostname.replace(/\.$/, '') : null
           const title = source.title || '原文'
@@ -15,8 +15,9 @@ export function Sources({ sources }: { sources: Source[] }) {
             <li key={source.id}>
               <div className="learning-space-source-heading">
                 <div className="learning-space-source-identity">
-                  <strong>{title}</strong>
-                  {site && <small>{site}</small>}
+                  <strong><span className="learning-space-source-number">[{index + 1}]</span> {title}</strong>
+                  {source.knowledge_base && <small className="learning-space-source-library">知识库 · {source.knowledge_base}</small>}
+                  {site && <small className="learning-space-source-site">{site}</small>}
                 </div>
                 {href && <a href={href} data-learning-source target="_blank" rel="noopener noreferrer" aria-label={`阅读原文 ${title}`}>阅读原文</a>}
               </div>
@@ -24,7 +25,7 @@ export function Sources({ sources }: { sources: Source[] }) {
             </li>
           )
         })}
-      </ul>
+      </ol>
     </details>
   )
 }

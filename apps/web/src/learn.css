@@ -166,11 +166,12 @@
 .learning-space-sources[open] { flex-basis: 100%; }
 .learning-space-sources summary { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: var(--chat-accent); font-size: .79rem; }
 .learning-space-sources[open] summary svg:last-child { transform: rotate(180deg); }
-.learning-space-sources ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.learning-space-sources ol { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .learning-space-sources li { padding: 12px 14px; border-radius: 7px; background: #f4f6ef; }
 .learning-space-source-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .learning-space-source-identity { min-width: 0; overflow-wrap: anywhere; }
 .learning-space-source-heading strong { font-size: .86rem; line-height: 1.7; }
+.learning-space-source-number { margin-right: 2px; color: var(--chat-accent); font-variant-numeric: tabular-nums; }
 .learning-space-source-identity small { display: block; color: var(--chat-muted); font-size: .74rem; line-height: 1.5; }
 .learning-space-source-heading a { flex-shrink: 0; color: var(--chat-accent); font-size: .77rem; text-underline-offset: .2em; }
 .learning-space-sources p { max-height: 8rem; overflow-y: auto; margin: 5px 0 0; color: var(--chat-muted); font-size: .81rem; line-height: 1.8; white-space: pre-wrap; }
@@ -265,7 +266,7 @@
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
     white-space: normal; overflow-wrap: anywhere;
   }
-  .learning-space-header-tools { grid-area: actions; justify-self: end; }
+  .learning-space-header-tools { grid-area: actions; justify-self: end; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
   .learning-space :is(.learning-space-goal-path, .learning-space-complete, .learning-space-next, .learning-space-completed) {
     min-height: 36px; padding-inline: 7px; font-size: .75rem;
   }

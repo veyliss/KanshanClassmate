@@ -6,6 +6,7 @@ import { ChatComposer, learningPrompts } from './ChatComposer'
 import { MascotMark, ReplySignature } from './MascotMark'
 import { CopyButton, Markdown } from './Markdown'
 import { Sources } from './Sources'
+import { TopicQuestions } from './TopicQuestions'
 import { KnowledgeCards, useKnowledgeCards } from './KnowledgeCards'
 import { LearningReview } from './LearningReview'
 import { draftWithReviewQuestion } from './reviewTask'
@@ -294,6 +295,7 @@ export function Learn({
             </h1>
           </div>
           <div className="learning-space-header-tools">
+            <TopicQuestions key={readingScope} goalID={goal.id} stepID={step.id} stageTitle={stage} onUnauthorized={onUnauthorized} />
             <button type="button" className="knowledge-cards-entry" onClick={() => knowledge.showIndex()} aria-haspopup="dialog">
               <Icon name="book" size={15} /><span>知识卡片</span>
             </button>

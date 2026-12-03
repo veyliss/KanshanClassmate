@@ -8,7 +8,10 @@ export type PathAdjustment = {
 }
 export type Completion = { goal_id: string; step_id: string; xp_awarded: number; completed_at: string }
 export type Home = { goals: Goal[]; current_goal_id: string | null; current_step_id: string | null; total_xp: number; recent_records: Completion[] }
-export type Source = { id: string; title: string; excerpt: string; url: string; provider: 'zhihu' }
+export type Source = { id: string; title: string; excerpt: string; url: string; provider: 'zhihu'; knowledge_base?: string }
+export type ZhihuQuestion = { id: string; title: string; url: string }
+export type ZhihuAnswer = { id: string; excerpt: string; url: string }
+export type ZhihuAnswerPage = { answers: ZhihuAnswer[]; next_offset: number | null }
 export type ReplyInput = { content: string; step_id?: string; reply_to_id?: string }
 export type Message = ReplyInput & { id: string; request_id: string; role: 'user' | 'assistant'; status: 'streaming' | 'completed' | 'failed'; companion_state?: CompanionState; sources: Source[]; created_at: string }
 export type Memory = { id: string; kind: 'preference' | 'learning'; content: string; updated_at: string }
@@ -53,6 +56,18 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 export async function listPathVersions(goalID: string, signal?: AbortSignal) {
   const result = await api<{ versions: PathVersion[] }>(`/goals/${encodeURIComponent(goalID)}/path-versions`, { signal })
   return result.versions
+}
+
+export async function listZhihuQuestions(goalID: string, stepID: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ step_id: stepID })
+  const result = await api<{ questions: ZhihuQuestion[] }>(`/goals/${encodeURIComponent(goalID)}/zhihu-questions?${query}`, { signal })
+  return result.questions
+}
+
+export function listZhihuAnswers(goalID: string, stepID: string, questionID: string, offset: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ step_id: stepID })
+  if (offset > 0) query.set('offset', String(offset))
+  return api<ZhihuAnswerPage>(`/goals/${encodeURIComponent(goalID)}/zhihu-questions/${encodeURIComponent(questionID)}/answers?${query}`, { signal })
 }
 
 export function sourceURL(value: string) {
