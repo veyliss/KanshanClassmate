@@ -1,3 +1,6 @@
+import { studyStorageKey } from './recentLessons'
+import type { Goal } from './api'
+
 type ReadingPosition = {
   scrollTop: number
   messageKey: string | null
@@ -6,7 +9,83 @@ type ReadingPosition = {
 
 export type ConversationReading = {
   allSteps: boolean
-  position: ReadingPosition | null
+  stagePosition: ReadingPosition | null
+  allPosition: ReadingPosition | null
+}
+
+export const conversationReadingKey = 'kanshan.conversation-reading'
+
+function isPosition(value: ReadingPosition | null | undefined) {
+  return value === null || !!value && Number.isFinite(value.scrollTop) && Number.isFinite(value.offset) &&
+    (value.messageKey === null || typeof value.messageKey === 'string')
+}
+
+function isReading(value: ConversationReading | null | undefined): value is ConversationReading {
+  return typeof value?.allSteps === 'boolean' && isPosition(value.stagePosition) && isPosition(value.allPosition)
+}
+
+function readLegacyReading(): Map<string, ConversationReading> {
+  try {
+    const entries = JSON.parse(sessionStorage.getItem(conversationReadingKey) || '[]')
+    if (Array.isArray(entries)) {
+      return new Map(entries.filter(entry => Array.isArray(entry) && typeof entry[0] === 'string' && isReading(entry[1])))
+    }
+  } catch { /* The current tab can still remember positions in memory. */ }
+  return new Map()
+}
+
+export function createConversationReading(userID: string, goals: readonly Goal[]) {
+  const positions = new Map<string, ConversationReading | undefined>()
+  const pending = new Map<string, ConversationReading>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const key = (scope: string) => studyStorageKey(userID, `reading.${scope}`)
+
+  function read(scope: string) {
+    try {
+      const value = JSON.parse(localStorage.getItem(key(scope)) || 'null')
+      if (isReading(value)) return value
+    } catch { /* Reading history is optional when storage is unavailable. */ }
+  }
+
+  function save(scope: string, value: ConversationReading) {
+    try { localStorage.setItem(key(scope), JSON.stringify(value)) }
+    catch { /* Keep the position in memory if the write fails. */ }
+  }
+
+  for (const [scope, legacy] of readLegacyReading()) {
+    if (!goals.some(goal => scope.startsWith(goal.conversation_id + '.'))) continue
+    const stored = read(scope)
+    positions.set(scope, stored ?? legacy)
+    if (!stored) save(scope, legacy)
+  }
+
+  function flush() {
+    clearTimeout(timer)
+    timer = undefined
+    for (const [scope, value] of pending) save(scope, value)
+    pending.clear()
+  }
+
+  return {
+    userID,
+    get(scope: string) {
+      if (!positions.has(scope)) positions.set(scope, read(scope))
+      return positions.get(scope)
+    },
+    set(scope: string, value: ConversationReading) {
+      positions.set(scope, value)
+      pending.set(scope, value)
+      timer ??= setTimeout(flush, 200)
+    },
+    flush,
+  }
+}
+
+export type ConversationReadingStore = ReturnType<typeof createConversationReading>
+
+export function conversationScrollState(container: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>) {
+  const distance = container.scrollHeight - container.scrollTop - container.clientHeight
+  return { atBottom: distance <= 1, showLatest: distance >= 80 }
 }
 
 export function captureReadingPosition(container: HTMLElement, transcript: HTMLElement): ReadingPosition {

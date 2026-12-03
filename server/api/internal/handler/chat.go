@@ -38,6 +38,8 @@ func chatError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		fail(c, 404, "not_found", "找不到这段学习对话或指定的阶段。")
+	case errors.Is(err, repository.ErrReplyReference):
+		fail(c, 404, "reply_not_found", "找不到引用的回复，可以移除引用后再试。")
 	case errors.Is(err, repository.ErrReplyConflict):
 		fail(c, 409, "idempotency_conflict", "该请求标识已经用于其他内容。")
 	case errors.Is(err, repository.ErrReplyBusy):
@@ -73,8 +75,9 @@ func sendEvent(c *gin.Context, name string, data any) error {
 
 func (api chatAPI) reply(c *gin.Context) {
 	var input struct {
-		Content string  `json:"content"`
-		StepID  *string `json:"step_id"`
+		Content   string  `json:"content"`
+		StepID    *string `json:"step_id"`
+		ReplyToID string  `json:"reply_to_id"`
 	}
 	key := c.GetHeader("Idempotency-Key")
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
@@ -91,9 +94,14 @@ func (api chatAPI) reply(c *gin.Context) {
 			return
 		}
 	}
+	replyToID := strings.TrimSpace(input.ReplyToID)
+	if utf8.RuneCountInString(replyToID) > 128 {
+		fail(c, 400, "invalid_request", "回复引用不正确。")
+		return
+	}
 	ctx := c.Request.Context()
 	userID, conversationID := c.GetString("user_id"), c.Param("conversation_id")
-	round, err := repository.StartReply(ctx, api.db, userID, conversationID, key, input.Content, stepID)
+	round, err := repository.StartReplyWithReference(ctx, api.db, userID, conversationID, key, input.Content, stepID, replyToID)
 	if err != nil {
 		chatError(c, err)
 		return

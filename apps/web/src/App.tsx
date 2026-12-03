@@ -22,7 +22,9 @@ import { Icon } from './Icon'
 import { navigation, Sidebar, MobilePartnerButton, PartnerDialog, viewFromURL, type View } from './WorkspaceNavigation'
 import { Growth } from './Growth'
 import { Learn } from './Learn'
-import type { ConversationReading } from './conversationReading'
+import { LearningConversation } from './LearningConversation'
+import { conversationReadingKey, createConversationReading, type ConversationReadingStore } from './conversationReading'
+import { readRecentGoal, readRecentLessons, recentLessonFor, recentLessonsKey, saveRecentLesson, type RecentLesson } from './recentLessons'
 import { Memories } from './Memories'
 import { ReviewTasks } from './ReviewTasks'
 import { restoredReviewID } from './reviewTask'
@@ -48,7 +50,7 @@ function savedSelection(key: 'goalID' | 'roadmapGoalID' | 'stepID'): string | nu
 
 function savedPathVersion(): number | null {
   const version = history.state?.kanshan?.pathVersion
-  return viewFromURL() === 'learn' && Number.isSafeInteger(version) && version > 0 ? version : null
+  return Number.isSafeInteger(version) && version > 0 ? version : null
 }
 
 function pathSelectionKey(goalID: string, stepID: string, version: number | null) {
@@ -77,37 +79,43 @@ export function App() {
   const [goalError, setGoalError] = useState('')
   const [syncError, setSyncError] = useState('')
   const [notice, setNotice] = useState('')
-  const [nextStage, setNextStage] = useState<{ goalID: string; stepID: string } | null>(null)
   const [state, setState] = useState<CompanionState>('idle')
   const [focusVersion, setFocusVersion] = useState(() => window.kanshanDesktop && viewFromURL() === 'learn' ? 1 : 0)
   const [promptRequest, setPromptRequest] = useState<{ id: number; text: string }>()
+  const [recentLessons, setRecentLessons] = useState(() => new Map<string, RecentLesson>())
+  const [conversationReading, setConversationReading] = useState<ConversationReadingStore | null>(null)
+  const [conversations] = useState(() => new Map<string, LearningConversation>())
   const pending = useRef(readPending())
   const promptID = useRef(0)
   const goalInput = useRef<HTMLTextAreaElement>(null)
   const workspace = useRef<HTMLElement>(null)
   const learningGoalTrigger = useRef<HTMLButtonElement>(null)
   const restoreGoalFocus = useRef(false)
-  const conversationReading = useRef(new Map<string, ConversationReading>())
   const previousView = useRef(view)
-  const focusSettings = useRef(false)
   const handledGoalFocus = useRef(0)
   const initialization = useRef(0)
   const homeRequest = useRef(0)
+  const studyOwner = useRef<string | null>(null)
   const mounted = useRef(true)
   const navigationVersion = useRef(0)
   const sessionRecovery = useRef<Promise<void> | null>(null)
   const continuationRequest = useRef(0)
   const renderedSession = getSessionRevision()
-  const goal = home?.goals.find(item => item.id === goalID) || home?.goals.find(item => item.id === home.current_goal_id) || null
+  const goal = home?.goals.find(item => item.id === goalID) || home?.goals.find(item => item.id === home.current_goal_id) || home?.goals[0] || null
   const roadmapGoal = home?.goals.find(item => item.id === roadmapGoalID) || goal
+  const recentLesson = goal && recentLessonFor(goal, recentLessons)
   const nextStep = goal?.steps.find(item => !item.completed)
-  const selectedStep = goal?.steps.find(item => item.id === stepID)
-  const historyGoalID = view === 'learn' && goal && goal.id === goalID && stepID && (selectedVersion !== null || !selectedStep) ? goal.id : null
-  const historyKey = historyGoalID && stepID ? pathSelectionKey(historyGoalID, stepID, selectedVersion) : null
+  const learningStepID = stepID ?? recentLesson?.stepID ?? null
+  const pathVersion = stepID ? selectedVersion : recentLesson?.version ?? null
+  const selectedStep = goal?.steps.find(item => item.id === learningStepID)
+  const historyGoalID = view === 'learn' && goal && goal.id === goalID && learningStepID && (pathVersion !== null || !selectedStep) ? goal.id : null
+  const historyKey = historyGoalID && learningStepID ? pathSelectionKey(historyGoalID, learningStepID, pathVersion) : null
   const historyResult = historyKey && historicalLesson?.key === historyKey ? historicalLesson : null
   const historicalPath = historyResult?.path
   const lessonGoal = goal && historicalPath ? { ...goal, path_version: historicalPath.version, steps: historicalPath.steps } : goal
-  const step = historyKey ? historicalPath?.steps.find(item => item.id === stepID) : selectedStep || nextStep || goal?.steps[0]
+  const step = historyKey ? historicalPath?.steps.find(item => item.id === learningStepID) : selectedStep || nextStep || goal?.steps[0]
+  const activeStage = goal?.steps.find(item => item.id === step?.id)
+  const followingStage = activeStage?.completed ? nextStep : undefined
   const today = new Date()
 
   const showView = useCallback((next: View) => {
@@ -116,7 +124,6 @@ export function App() {
     setPartnerOpen(false)
     setError('')
     setNotice('')
-    setNextStage(null)
     setPromptRequest(undefined)
     setReviewID(null)
     setState('idle')
@@ -132,6 +139,11 @@ export function App() {
     }
     showView(next)
   }, [showView])
+
+  const clearConversations = useCallback(() => {
+    for (const conversation of conversations.values()) conversation.dispose()
+    conversations.clear()
+  }, [conversations])
 
   const resetSessionUI = useCallback(() => {
     initialization.current += 1
@@ -150,9 +162,14 @@ export function App() {
     setCompleting(false)
     pending.current = null
     restoreGoalFocus.current = false
-    conversationReading.current = new Map()
+    clearConversations()
+    studyOwner.current = null
+    setConversationReading(null)
+    setRecentLessons(new Map())
     try {
       sessionStorage.removeItem(pendingKey)
+      sessionStorage.removeItem(recentLessonsKey)
+      sessionStorage.removeItem(conversationReadingKey)
       for (const key of Object.keys(sessionStorage)) {
         if (key.startsWith('kanshan.draft.')) sessionStorage.removeItem(key)
       }
@@ -161,7 +178,7 @@ export function App() {
     navigate('home')
     setNotice('正在重新建立本次访问…')
     setLoading(true)
-  }, [navigate])
+  }, [navigate, clearConversations])
 
   useEffect(() => subscribeSessionReset(resetSessionUI), [resetSessionUI])
 
@@ -182,10 +199,7 @@ export function App() {
 
   useEffect(() => {
     if (previousView.current !== view) {
-      const heading = view === 'settings' && focusSettings.current ? document.getElementById('companion-settings-title') : null
-      const destination = heading ?? workspace.current
-      focusSettings.current = false
-      destination?.focus({ preventScroll: true })
+      workspace.current?.focus({ preventScroll: true })
       previousView.current = view
     }
     window.scrollTo(0, 0)
@@ -194,10 +208,36 @@ export function App() {
   useEffect(() => {
     if (!home) return
     history.replaceState({ ...history.state, kanshan: {
-      goalID: goal?.id ?? null, roadmapGoalID, stepID, reviewID: view === 'learn' ? reviewID : null,
-      pathVersion: view === 'learn' ? selectedVersion : null,
+      goalID: goal?.id ?? null, roadmapGoalID, stepID: learningStepID, reviewID: view === 'learn' ? reviewID : null,
+      pathVersion,
     } }, '')
-  }, [home, goal?.id, roadmapGoalID, stepID, reviewID, selectedVersion, view])
+  }, [home, goal?.id, roadmapGoalID, learningStepID, reviewID, pathVersion, view])
+
+  useEffect(() => {
+    if (view !== 'learn' || loading || !goal || !step || !conversationReading) return
+    const recent = { stepID: step.id, title: step.title, version: historicalPath?.version ?? null }
+    saveRecentLesson(conversationReading.userID, goal, recent)
+    setRecentLessons(previous => {
+      const saved = previous.get(goal.conversation_id)
+      if (saved?.stepID === recent.stepID && saved.title === recent.title && saved.version === recent.version) return previous
+      return new Map(previous).set(goal.conversation_id, recent)
+    })
+  }, [view, loading, goal?.id, goal?.conversation_id, step?.id, step?.title, historicalPath?.version, conversationReading])
+
+  useEffect(() => {
+    if (!conversationReading) return
+    const { flush } = conversationReading
+    function flushWhenHidden() {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', flushWhenHidden)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', flushWhenHidden)
+      flush()
+    }
+  }, [conversationReading])
 
   useEffect(() => {
     if (!restoreGoalFocus.current) return
@@ -219,17 +259,35 @@ export function App() {
     setGoalFocus(value => value + 1)
   }
 
-  const loadHome = useCallback(async (preferred?: string, version = navigationVersion.current) => {
+  const loadHome = useCallback(async ({ preferred, navigation = navigationVersion.current, userID }: {
+    preferred?: string
+    navigation?: number
+    userID?: string
+  } = {}) => {
     const request = ++homeRequest.current
     const revision = getSessionRevision()
     const data = await api<Home>('/home')
     if (!mounted.current || request !== homeRequest.current || revision !== getSessionRevision()) return
-    const preferredGoalID = version === navigationVersion.current ? preferred : undefined
+    const preferredGoalID = navigation === navigationVersion.current ? preferred : undefined
+    let recentGoalID: string | null = null
+    if (userID && studyOwner.current !== userID) {
+      studyOwner.current = userID
+      recentGoalID = readRecentGoal(userID, data.goals)
+      setRecentLessons(readRecentLessons(userID, data.goals))
+      setConversationReading(createConversationReading(userID, data.goals))
+      const savedGoalID = savedSelection('goalID')
+      if (savedSelection('stepID') && !data.goals.some(item => item.id === savedGoalID)) {
+        setStepID(null)
+        setSelectedVersion(null)
+        setHistoricalLesson(null)
+        setReviewID(null)
+      }
+    }
     setHome(data)
     setSyncError('')
     setGoalID(previous => (
       preferredGoalID ||
-      (data.goals.some(item => item.id === previous) ? previous : data.current_goal_id)
+      (data.goals.some(item => item.id === previous) ? previous : recentGoalID ?? data.current_goal_id ?? data.goals[0]?.id ?? null)
     ))
     return data
   }, [])
@@ -245,10 +303,10 @@ export function App() {
     const revision = getSessionRevision()
     const recovery = (async () => {
       try {
-        await restoring
+        const account = await restoring
         if (!mounted.current || revision !== getSessionRevision()) return
         // One Home reread only. Another 401 is a reconnect error, not another identity refresh.
-        await loadHome()
+        await loadHome({ userID: account.user_id })
         if (mounted.current && revision === getSessionRevision()) setNotice('本次访问已重新建立，请选择学习目标。')
       } catch (failure) {
         if (mounted.current && revision === getSessionRevision()) {
@@ -264,12 +322,24 @@ export function App() {
     try { await recovery } finally { if (sessionRecovery.current === recovery) sessionRecovery.current = null }
   }, [loadHome])
 
+  function conversationFor(id: string) {
+    const existing = conversations.get(id)
+    if (existing) return existing
+    const conversation = new LearningConversation(id, recoverSession)
+    conversations.set(id, conversation)
+    return conversation
+  }
+
+  const onLessonState = useCallback((next: CompanionState) => {
+    if (renderedSession === getSessionRevision()) setState(next)
+  }, [renderedSession])
+
   useEffect(() => {
-    if (!historyGoalID || !stepID || !historyKey || historyResult) return
+    if (!historyGoalID || !learningStepID || !historyKey || historyResult) return
     const request = new AbortController()
     void listPathVersions(historyGoalID, request.signal).then(versions => {
       if (request.signal.aborted) return
-      const path = versions.find(item => (selectedVersion === null || item.version === selectedVersion) && item.steps.some(stage => stage.id === stepID))
+      const path = versions.find(item => (pathVersion === null || item.version === pathVersion) && item.steps.some(stage => stage.id === learningStepID))
       setHistoricalLesson(path ? { key: historyKey, path } : { key: historyKey, error: '找不到这段学习记录。' })
     }).catch(async cause => {
       if (request.signal.aborted) return
@@ -278,7 +348,7 @@ export function App() {
       }
     })
     return () => request.abort()
-  }, [historyGoalID, stepID, historyKey, historyResult, selectedVersion, recoverSession])
+  }, [historyGoalID, learningStepID, historyKey, historyResult, pathVersion, recoverSession])
 
   const companion = useCompanion({
     active: !!home,
@@ -306,9 +376,9 @@ export function App() {
     setSyncError('')
     setPromptRequest(undefined)
     try {
-      await ensureSession()
+      const account = await ensureSession()
       if (request !== initialization.current || !mounted.current) return
-      await loadHome()
+      await loadHome({ userID: account.user_id })
     } catch (cause) {
       try { await recoverSession(cause) } catch (failure) {
         if (mounted.current && request === initialization.current) setError(errorMessage(failure))
@@ -321,8 +391,11 @@ export function App() {
   useEffect(() => {
     mounted.current = true
     void initialize()
-    return () => { mounted.current = false }
-  }, [initialize])
+    return () => {
+      mounted.current = false
+      clearConversations()
+    }
+  }, [initialize, clearConversations])
 
   useEffect(() => (
     window.kanshanDesktop?.onQuestionRequested(() => {
@@ -346,12 +419,10 @@ export function App() {
     setPromptRequest(undefined)
     setError('')
     setNotice('')
-    setNextStage(null)
   }
 
-  function beginLearning(selected?: string) {
-    setStepID(selected || step?.id || null)
-    setSelectedVersion(null)
+  function resumeLesson(id: string) {
+    selectGoal(id)
     navigate('learn')
   }
 
@@ -377,7 +448,7 @@ export function App() {
       setError('')
       setNotice('正在确认学习阶段…')
       try {
-        const data = await loadHome(undefined, version)
+        const data = await loadHome({ navigation: version })
         if (!current()) return
         if (!data) {
           setNotice('')
@@ -425,7 +496,6 @@ export function App() {
     const version = navigationVersion.current, session = getSessionRevision()
     const resting = displayState !== 'sleepy'
     setNotice('正在保存陪伴设置…')
-    setNextStage(null)
     const result = await updateCompanion({ resting })
     if (!mounted.current || version !== navigationVersion.current || session !== getSessionRevision()) return
     setNotice(result ? result.resting ? '歇一会儿吧，准备好时再恢复陪伴。' : '休息结束，可以继续学习。' : '休息设置未保存，请重试。')
@@ -433,18 +503,12 @@ export function App() {
   }
 
   function openCompanionSettings() {
-    if (view === 'settings') {
-      document.getElementById('companion-settings-title')?.focus()
-      return
-    }
-    focusSettings.current = true
-    navigate('settings')
+    navigate('companion')
   }
 
   function dismissNotice() {
     navigationVersion.current += 1
     setNotice('')
-    setNextStage(null)
   }
 
   function openRoadmap(id: string) {
@@ -488,7 +552,7 @@ export function App() {
         body: JSON.stringify({ title: input }),
       })
       if (!mounted.current || requestSession !== getSessionRevision()) return
-      const data = await loadHome(created.id, requestVersion)
+      const data = await loadHome({ preferred: created.id, navigation: requestVersion })
       if (!mounted.current || requestSession !== getSessionRevision()) return
       pending.current = null
       try {
@@ -522,7 +586,6 @@ export function App() {
   }
 
   async function completeStep() {
-    const activeStage = goal?.steps.find(item => item.id === step?.id)
     if (!goal || !activeStage || activeStage.completed || completing) return
     const completedGoal = goal
     const completedStep = activeStage
@@ -533,14 +596,6 @@ export function App() {
     setCompleting(true)
     setError('')
     setNotice('')
-    setNextStage(null)
-
-    function showCompletion(xp: number, following?: Goal['steps'][number]) {
-      if (!mounted.current || requestVersion !== navigationVersion.current || requestSession !== getSessionRevision()) return
-      setNextStage(following ? { goalID: completedGoal.id, stepID: following.id } : null)
-      setState('happy')
-      setNotice(`「${completedStep.title}」已完成，记录 ${xp} XP。${following ? '准备好就继续下一步。' : '这条学习路径已经走完了！'}`)
-    }
 
     try {
       const path = `/goals/${encodeURIComponent(completedGoal.id)}/steps/${encodeURIComponent(completedStep.id)}/completion`
@@ -556,16 +611,12 @@ export function App() {
           steps: item.steps.map(stage => stage.id === completedStep.id ? { ...stage, completed: true } : stage),
         } : item),
       }))
-      showCompletion(
-        completion.xp_awarded,
-        completedGoal.steps.find(item => !item.completed && item.id !== completedStep.id),
-      )
-
-      const data = await loadHome()
-      const refreshedGoal = data?.goals.find(item => item.id === completedGoal.id)
-      if (refreshedGoal) {
-        showCompletion(completion.xp_awarded, refreshedGoal.steps.find(item => !item.completed))
+      if (requestVersion === navigationVersion.current) {
+        const finished = completedGoal.steps.every(item => item.completed || item.id === completedStep.id)
+        setState('happy')
+        setNotice(`「${completedStep.title}」已完成，记录 ${completion.xp_awarded} XP。${finished ? '这条学习路径已经走完了！' : ''}`)
       }
+      await loadHome()
     } catch (cause) {
       if (requestSession !== getSessionRevision()) return
       try {
@@ -585,11 +636,12 @@ export function App() {
     inputRef={goalInput} error={goalError} />
   const isLearning = view === 'learn' && !loading && !!step
   const learningGoalContext = view === 'learn' && home && goal && (
-    <LearningGoalContext goal={goal} goals={home.goals} triggerRef={learningGoalTrigger} onSelect={id => {
+    <LearningGoalContext goal={goal} goals={home.goals} recentLessons={recentLessons} triggerRef={learningGoalTrigger} onSelect={id => {
       restoreGoalFocus.current = true
-      selectGoal(id)
+      resumeLesson(id)
     }} />
   )
+  const heading = view === 'companion' ? '陪伴设置' : navigation.find(item => item.id === view)?.name
   const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(today)
 
   return (
@@ -598,7 +650,7 @@ export function App() {
       <Sidebar view={view} navigate={navigate} state={displayState} openPartner={() => setPartnerOpen(true)} />
       <main ref={workspace} className="main-content" id="workspace" tabIndex={-1}>
         {!isLearning && <header className="page-heading">
-          <h1>{navigation.find(item => item.id === view)?.name}</h1>
+          <h1>{heading}</h1>
           <div className="page-tools">
             {learningGoalContext || (<time dateTime={today.toLocaleDateString('en-CA')}><Icon name="calendar" size={16} />{date}</time>)}
             <MobilePartnerButton openPartner={() => setPartnerOpen(true)} />
@@ -613,7 +665,6 @@ export function App() {
         </div>}
         {notice && <div className="notice" role="status">
           <span>{notice}</span>
-          {nextStage && <button onClick={() => continueTo(nextStage.goalID, nextStage.stepID)}>下一阶段<Icon name="arrowRight" size={14} /></button>}
           <button aria-label="关闭提示" onClick={dismissNotice}><Icon name="x" size={15} /></button>
         </div>}
 
@@ -625,7 +676,9 @@ export function App() {
                 companion.dismiss()
                 requestAnimationFrame(() => workspace.current?.focus({ preventScroll: true }))
               }} onSettings={openCompanionSettings} onContinue={continueTo} />}
-              <Cover goal={goal} onLearn={beginLearning} />
+              <Cover goal={goal} recentLesson={recentLesson}
+                onResume={() => { if (goal) resumeLesson(goal.id) }}
+                onLearn={id => { if (goal) openLesson(goal.id, id) }} />
               {goal && <section className="home-path">
                 <div className="section-heading">
                   <div className="section-label"><Icon name="route" /><h2>当前学习路径</h2></div>
@@ -655,21 +708,26 @@ export function App() {
             {view === 'roadmap' && (roadmapGoal
               ? <>
                 {home.goals.length > 1 && <PathGoalList goals={home.goals} selectedID={roadmapGoal.id} onSelect={openRoadmap} />}
-                <Roadmap key={roadmapGoal.id} goal={roadmapGoal} initialStepID={roadmapGoal.id === goal?.id ? stepID : null}
+                <Roadmap key={roadmapGoal.id} goal={roadmapGoal} initialStepID={roadmapGoal.id === goal?.id ? learningStepID : null}
                   onLearn={id => openLesson(roadmapGoal.id, id)} onNew={newGoal}
                   onLearnHistory={(id, path) => openPathVersion(roadmapGoal, id, path)}
                   onPathChanged={() => refreshPath(roadmapGoal.id)} onUnauthorized={recoverSession} />
               </>
               : <><div className="empty-intro"><Icon name="route" size={26} /><div><h2>第一条路径，从目标开始</h2><p>生成后，你可以在这里选择阶段、查看进度。</p></div></div>{goalForm}</>)}
-            {view === 'learn' && (lessonGoal && step
-              ? <Learn key={lessonGoal.conversation_id} readingPositions={conversationReading.current}
+            {view === 'learn' && (lessonGoal && step && conversationReading
+              ? <Learn key={lessonGoal.conversation_id} conversationSession={conversationFor(lessonGoal.conversation_id)} readingPositions={conversationReading}
                 onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
                 reviewID={reviewID} onExitReview={() => { navigationVersion.current += 1; setReviewID(null) }}
                 headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
                 goalContext={learningGoalContext} onOpenPath={() => openRoadmap(lessonGoal.id)}
-                goal={lessonGoal} step={step} onState={next => { if (renderedSession === getSessionRevision()) setState(next) }} onUnauthorized={recoverSession}
-                historicalVersion={historicalPath?.version} retired={!!historicalPath && !selectedStep}
-                completing={completing} onComplete={() => void completeStep()}
+                goal={lessonGoal} step={step} onState={onLessonState} onUnauthorized={recoverSession}
+                historicalVersion={historicalPath?.version} retired={!!historicalPath && !activeStage}
+                completed={step.completed || !!activeStage?.completed} completing={completing} onComplete={() => void completeStep()}
+                nextStage={followingStage && goal ? {
+                  title: followingStage.title,
+                  label: goal.steps.indexOf(followingStage) > goal.steps.findIndex(item => item.id === step.id) ? '下一阶段' : '继续学习',
+                  open: () => openLesson(goal.id, followingStage.id),
+                } : undefined}
                 onRestCommitted={() => { if (renderedSession === getSessionRevision()) companion.refresh(true) }} />
               : historyGoalID ? <section className="empty" aria-label="历史阶段">
                 {historyResult?.error ? <><p role="alert">{historyResult.error}</p>
@@ -681,11 +739,10 @@ export function App() {
                 <p>先定一个目标，再跟看山一起开始第一阶段。</p>
                 <button className="primary" onClick={newGoal}>创建学习目标<Icon name="arrowRight" size={16} /></button></section>)}
             {view === 'growth' && <Growth home={home} onContinue={continueTo} onCreateGoal={newGoal} onUnauthorized={recoverSession} />}
-            {view === 'settings' && <>
-              <CompanionPreferences settings={companion.settings} loading={companion.loading} saving={companion.saving} error={companion.error}
-                onUpdate={updateCompanion} onRefresh={() => companion.refresh()} />
-              <Memories onUnauthorized={recoverSession} hasGoals={home.goals.length > 0} onOpenLearning={goal ? () => beginLearning() : newGoal} />
-            </>}
+            {view === 'settings' && <Memories onUnauthorized={recoverSession} hasGoals={home.goals.length > 0}
+              onOpenLearning={goal ? () => navigate('learn') : newGoal} />}
+            {view === 'companion' && <CompanionPreferences settings={companion.settings} loading={companion.loading} saving={companion.saving} error={companion.error}
+              onUpdate={updateCompanion} onRefresh={() => companion.refresh()} />}
           </div>}
       </main>
       {partnerOpen && <PartnerDialog state={displayState} hasGoal={!!goal && !!step} busy={creating || state === 'thinking'} restBusy={companion.saving || !companion.settings}

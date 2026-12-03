@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CompanionSettings } from './useCompanion'
-import { Icon } from './Icon'
 import './companion-settings.css'
 
 type Props = {
@@ -21,10 +20,7 @@ export function CompanionPreferences({ settings, loading, saving, error, onUpdat
   }
 
   return (
-    <section className="companion-settings" aria-labelledby="companion-settings-title" aria-busy={saving}>
-      <header className="companion-settings-heading"><span><Icon name="cup" size={24} /></span>
-        <div><h2 id="companion-settings-title" tabIndex={-1}>陪伴设置</h2></div>
-      </header>
+    <section className="companion-settings" aria-label="陪伴偏好" aria-busy={saving}>
       {loading && <p className="companion-settings-feedback" role="status">正在读取陪伴设置…</p>}
       {settings && <div className="companion-settings-list">
         <div className="companion-settings-row">

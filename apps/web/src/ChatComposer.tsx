@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Icon, type IconName } from './Icon'
 
-const prompts: { label: string; icon: IconName; text: string }[] = [
-  { label: '画成图解', icon: 'network', text: '请把刚才的关键步骤或关系画成一张图，并用一句话说明。' },
-  { label: '举个例子', icon: 'sparkles', text: '请用一个贴近日常生活的例子，帮我理解刚才的内容。' },
-  { label: '考考我', icon: 'pencil', text: '请围绕刚才的内容问我一个问题，先不要公布答案，等我回答。' },
-  { label: '换个讲法', icon: 'layers', text: '这部分我还没弄懂，请换一种更简单的讲法，一步一步解释。' },
-  { label: '先休息一下', icon: 'cup', text: '我有点累，想先休息一下。请帮我简单回顾今天学到的内容。' },
-]
+export const learningPrompts = {
+  diagram: { label: '画成图解', icon: 'network', text: '请把刚才的关键步骤或关系画成一张图，并用一句话说明。',
+    replyText: '请把引用回复里的关键步骤或关系画成一张图，并用一句话说明。' },
+  example: { label: '举个例子', icon: 'sparkles', text: '请用一个贴近日常生活的例子，帮我理解刚才的内容。' },
+  quiz: { label: '考考我', icon: 'pencil', text: '请围绕刚才的内容问我一个问题，先不要公布答案，等我回答。',
+    replyText: '请围绕引用的回复问我一个问题，先不要公布答案，等我回答。' },
+  simpler: { label: '换个讲法', icon: 'layers', text: '这部分我还没弄懂，请换一种更简单的讲法，一步一步解释。' },
+  rest: { label: '先休息一下', icon: 'cup', text: '我有点累，想先休息一下。请帮我简单回顾今天学到的内容。' },
+} satisfies Record<string, { label: string; icon: IconName; text: string; replyText?: string }>
 
 type Props = {
   inputRef: RefObject<HTMLTextAreaElement | null>
@@ -15,10 +17,12 @@ type Props = {
   loading: boolean
   streaming: boolean
   recovering: boolean
+  replyReference?: string
   onChange: (value: string) => void
   onPrefill: (value: string) => void
   onSend: () => void
   onPause: () => void
+  onRemoveReference: () => void
 }
 
 function fitInput(field: HTMLTextAreaElement) {
@@ -26,7 +30,9 @@ function fitInput(field: HTMLTextAreaElement) {
   field.style.height = `${field.scrollHeight}px`
 }
 
-export function ChatComposer({ inputRef, draft, loading, streaming, recovering, onChange, onPrefill, onSend, onPause }: Props) {
+export function ChatComposer({
+  inputRef, draft, loading, streaming, recovering, replyReference, onChange, onPrefill, onSend, onPause, onRemoveReference,
+}: Props) {
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -59,6 +65,10 @@ export function ChatComposer({ inputRef, draft, loading, streaming, recovering, 
 
   return (
     <form className="learning-space-composer" onSubmit={event => { event.preventDefault(); onSend() }}>
+      {replyReference && <div className="learning-space-reply-reference">
+        <Icon name="chat" size={14} /><span title={replyReference}>{replyReference}</span>
+        <button type="button" aria-label="移除回复引用" onClick={onRemoveReference}><Icon name="x" size={14} /></button>
+      </div>}
       <div className="learning-space-input">
         <div className="learning-space-quick-actions" ref={menu}
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}
@@ -69,14 +79,14 @@ export function ChatComposer({ inputRef, draft, loading, streaming, recovering, 
               toggle.current?.focus()
             }
           }}>
-          <button type="button" className="learning-space-add" ref={toggle} disabled={loading}
-            aria-label="快捷提问" title="快捷提问" aria-expanded={open} aria-controls="prompt-list"
+          <button type="button" className="learning-space-quick-toggle" ref={toggle} disabled={loading}
+            aria-expanded={open} aria-controls="prompt-list"
             onClick={() => setOpen(previous => !previous)}>
-            <Icon name="plus" size={21} />
+            <Icon name="sparkles" size={15} />快捷提问
           </button>
           <div id="prompt-list" className="learning-space-prompt-list" data-open={open} inert={!open}
             aria-hidden={!open} role="group" aria-label="选择要填入的问题">
-            {prompts.map(prompt => (
+            {Object.values(learningPrompts).map(prompt => (
               <button type="button" key={prompt.label} onClick={() => {
                 setOpen(false)
                 onPrefill(prompt.text)

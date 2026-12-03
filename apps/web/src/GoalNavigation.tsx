@@ -1,5 +1,6 @@
 import { useId, useRef, type RefObject } from 'react'
 import type { Goal } from './api'
+import { recentLessonFor, type RecentLesson } from './recentLessons'
 import { Icon } from './Icon'
 import './goal-navigation.css'
 
@@ -32,9 +33,10 @@ export function PathGoalList({ goals, selectedID, onSelect }: {
   )
 }
 
-export function LearningGoalContext({ goal, goals, triggerRef, onSelect }: {
+export function LearningGoalContext({ goal, goals, recentLessons, triggerRef, onSelect }: {
   goal: Goal
   goals: Goal[]
+  recentLessons: ReadonlyMap<string, RecentLesson>
   triggerRef: RefObject<HTMLButtonElement | null>
   onSelect: (id: string) => void
 }) {
@@ -74,15 +76,17 @@ export function LearningGoalContext({ goal, goals, triggerRef, onSelect }: {
           <ul className="learning-goal-list">
             {goals.map(item => {
               const selected = item.id === goal.id
+              const recent = recentLessonFor(item, recentLessons)
               const next = item.steps.find(step => !step.completed)
               const stage = next ?? item.steps[0]
+              const detail = recent ? `上次学习 · ${recent.title}` : stage ? `${next ? '接下来学' : '回顾'} · ${stage.title}` : '暂无学习阶段'
               return (
                 <li key={item.id}>
                   <button type="button" aria-current={selected ? 'true' : undefined} ref={selected ? currentGoalOption : undefined}
                     onClick={() => select(item.id)}>
                     <span>
                       <strong>{item.title}</strong>
-                      <small>{selected ? '当前对话' : stage ? `${next ? '接着学' : '回顾'} · ${stage.title}` : '暂无学习阶段'}</small>
+                      <small>{selected ? '当前对话' : detail}</small>
                     </span>
                     <Icon name={selected ? 'check' : 'arrowRight'} size={17} />
                   </button>

@@ -1,22 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import type { Goal, Home, PathVersion } from './api'
+import type { RecentLesson } from './recentLessons'
 import { PathAdjustment } from './PathAdjustment'
 import mountainJournal from './assets/mountain-journal.jpg'
 
-export function Cover({ goal, onLearn }: { goal: Goal | null; onLearn: (id: string) => void }) {
+export function Cover({ goal, recentLesson, onResume, onLearn }: {
+  goal: Goal | null
+  recentLesson: RecentLesson | null
+  onResume: () => void
+  onLearn: (id: string) => void
+}) {
   const next = goal?.steps.find(item => !item.completed)
   const stage = next || goal?.steps[0]
   return <section className={'journal-cover' + (goal ? ' has-goal' : '')}>
     <img className="journal-landscape" src={mountainJournal} alt="" fetchPriority="high" />
     <div className="cover-copy">
       <span className="cover-note"><Icon name={goal ? 'flag' : 'book'} size={16} />{goal
-        ? (next ? '接着上次学' : '已完成的路径') : '刘看山的手记'}</span>
-      <h2>{goal ? (stage?.title || goal.title) : '今天想学点什么？'}</h2>
+        ? (recentLesson ? '上次学习' : next ? '接下来学' : '已完成的路径') : '刘看山的手记'}</span>
+      <h2>{goal ? (recentLesson?.title || stage?.title || goal.title) : '今天想学点什么？'}</h2>
       <p>{goal ? goal.title : '写下你的好奇，一起找到第一步。'}</p>
-      {stage && <button type="button" className="cover-continue" onClick={() => onLearn(stage.id)}>
-        {next ? '继续这一阶段' : '回顾学习'}<Icon name="arrowRight" size={16} />
-      </button>}
+      {recentLesson ? <div className="cover-actions">
+        <button type="button" className="cover-continue" onClick={onResume}>继续上次对话<Icon name="arrowRight" size={16} /></button>
+        {next && (next.id !== recentLesson.stepID || recentLesson.version !== null) &&
+          <button type="button" className="cover-next" title={next.title} onClick={() => onLearn(next.id)}>接下来学<Icon name="chevronRight" size={15} /></button>}
+      </div> : stage && <div className="cover-actions">
+        <button type="button" className="cover-continue" onClick={() => onLearn(stage.id)}>
+          {next ? '学习这一阶段' : '回顾学习'}<Icon name="arrowRight" size={16} />
+        </button>
+      </div>}
     </div>
   </section>
 }

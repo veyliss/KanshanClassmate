@@ -5,7 +5,7 @@ import { MascotMark } from './MascotMark'
 import { Icon, type IconName } from './Icon'
 import type { CompanionState } from './api'
 
-export type View = 'home' | 'roadmap' | 'learn' | 'growth' | 'settings'
+export type View = 'home' | 'roadmap' | 'learn' | 'growth' | 'settings' | 'companion'
 
 export const navigation: { id: View; name: string; short: string; icon: IconName }[] = [
   { id: 'home', name: '今日学习', short: '今日', icon: 'home' },
@@ -16,7 +16,8 @@ export const navigation: { id: View; name: string; short: string; icon: IconName
 ]
 
 export function viewFromURL(): View {
-  return navigation.find(item => item.id === new URLSearchParams(location.search).get('tab'))?.id || 'home'
+  const tab = new URLSearchParams(location.search).get('tab')
+  return tab === 'companion' ? tab : navigation.find(item => item.id === tab)?.id || 'home'
 }
 
 type NavProps = { view: View; onSelect: (next: View) => void }

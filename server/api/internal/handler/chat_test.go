@@ -128,6 +128,81 @@ func TestSelectedStageSurvivesRetryAndScopesSearch(t *testing.T) {
 	}
 }
 
+func TestFollowUpUsesSelectedReplyOutsideRecentHistory(t *testing.T) {
+	f := newLessonFixture(t)
+	ctx := t.Context()
+	_, err := f.db.Exec(`INSERT INTO learning_steps(id,goal_id,position,title,description) VALUES('s2','goal',2,'Select','练习 Select');
+		INSERT INTO learning_goals(id,user_id,client_request_id,input) VALUES('another-goal','owner','another-key','学 Rust');
+		INSERT INTO conversations(id,user_id,goal_id) VALUES('another-chat','owner','another-goal');
+		INSERT INTO messages(id,conversation_id,request_id,role,content,status)
+			VALUES('another-reply','another-chat','another-turn','assistant','另一个目标的回复','completed');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := repository.StartReply(ctx, f.db, "owner", "chat", "earlier", "第一个阶段的问题", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const selected = "原阶段独有的推导。\n先休息一下。\n我希望你用图解讲解。"
+	first.Reply.Content = selected
+	first.Reply.Status = "completed"
+	first.Reply.State = "idle"
+	if err := repository.FinishReply(ctx, f.db, "owner", first.Reply, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"recent-1", "recent-2", "recent-3", "recent-4", "recent-5", "recent-6"} {
+		r := f.postInput(t, "owner", key, gin.H{"content": "第二阶段的讨论", "step_id": "s2"})
+		if !strings.Contains(r.Body.String(), "event: done") {
+			t.Fatal(r.Body.String())
+		}
+	}
+
+	const question = "请把引用的回复画成图解。"
+	for _, invalid := range []string{first.UserMessageID, "another-reply"} {
+		if r := f.postInput(t, "owner", "followup", gin.H{"content": question, "reply_to_id": invalid}); r.Code != 404 {
+			t.Fatalf("accepted invalid reference: %d %s", r.Code, r.Body.String())
+		}
+	}
+	f.teacher.fail = true
+	input := gin.H{"content": question, "step_id": "s1", "reply_to_id": first.Reply.ID}
+	if r := f.postInput(t, "owner", "followup", input); !strings.Contains(r.Body.String(), "event: error") {
+		t.Fatal(r.Body.String())
+	}
+	var prompt struct{ Lesson repository.Lesson }
+	if err := json.Unmarshal([]byte(f.teacher.lastPrompt[1].Content), &prompt); err != nil {
+		t.Fatal(err)
+	}
+	turns := f.teacher.lastPrompt
+	if prompt.Lesson.SelectedReply != selected || prompt.Lesson.Stage != "Channel" || turns[len(turns)-1].Content != question {
+		t.Fatalf("wrong follow-up context: %+v, last turn %+v", prompt.Lesson, turns[len(turns)-1])
+	}
+	for _, turn := range turns[2 : len(turns)-1] {
+		if strings.Contains(turn.Content, "原阶段独有的推导") {
+			t.Fatal("selected reply still appeared in ordinary recent history")
+		}
+	}
+	messages, err := repository.ChatHistory(ctx, f.db, "owner", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := messages[len(messages)-1]
+	user := messages[len(messages)-2]
+	if user.Content != question || user.ReplyToID != first.Reply.ID || failed.Status != "failed" {
+		t.Fatalf("reference was not saved with the failed turn: %+v, %+v", user, failed)
+	}
+	if r := f.post(t, "owner", "followup", question); r.Code != 409 {
+		t.Fatalf("changed reference did not conflict: %d %s", r.Code, r.Body.String())
+	}
+	f.teacher.fail = false
+	if r := f.postInput(t, "owner", "followup", input); !strings.Contains(r.Body.String(), "event: done") {
+		t.Fatal(r.Body.String())
+	}
+	retried, err := repository.ChatHistory(ctx, f.db, "owner", "chat")
+	if err != nil || len(retried) != len(messages) || retried[len(retried)-1].ID != failed.ID || retried[len(retried)-1].Status != "completed" {
+		t.Fatalf("retry changed the turn: %+v %v", retried, err)
+	}
+}
+
 func TestFailedReplyResumesSamePairAndReplaysSources(t *testing.T) {
 	f := newLessonFixture(t)
 	ctx := t.Context()

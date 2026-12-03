@@ -42,7 +42,7 @@ func TestUpgradeExistingVersionOneMemory(t *testing.T) {
 	if err = db.QueryRowContext(ctx, "SELECT step_id FROM messages WHERE id='old'").Scan(&legacyStep); err != nil {
 		t.Fatal(err)
 	}
-	if version != 7 || after != 0 || content != "先举例" || legacyStep.Valid {
+	if version != 8 || after != 0 || content != "先举例" || legacyStep.Valid {
 		t.Fatalf("unexpected upgraded data: %d %d %q", version, after, content)
 	}
 }
@@ -73,18 +73,18 @@ func TestUpgradeVersionThreePreservesCardSourceMessages(t *testing.T) {
 	}
 	var version, references int
 	var content string
-	var stepID sql.NullString
+	var stepID, replyToID sql.NullString
 	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.QueryRowContext(ctx, "SELECT content,step_id FROM messages WHERE id='legacy'").Scan(&content, &stepID); err != nil {
+	if err = db.QueryRowContext(ctx, "SELECT content,step_id,reply_to_id FROM messages WHERE id='legacy'").Scan(&content, &stepID, &replyToID); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM source_refs WHERE message_id='legacy'").Scan(&references); err != nil {
 		t.Fatal(err)
 	}
-	if version != 7 || content != "旧回复正文" || stepID.Valid || references != 1 {
-		t.Fatalf("upgraded history changed: version=%d content=%q step=%v references=%d", version, content, stepID, references)
+	if version != 8 || content != "旧回复正文" || stepID.Valid || replyToID.Valid || references != 1 {
+		t.Fatalf("upgraded history changed: version=%d content=%q step=%v reply_to=%v references=%d", version, content, stepID, replyToID, references)
 	}
 	if _, err = db.ExecContext(ctx, "INSERT INTO knowledge_cards(id,message_id,title) VALUES('card','legacy','学 Go')"); err != nil {
 		t.Fatal(err)

@@ -1,0 +1,61 @@
+import type { Goal } from './api'
+
+export type RecentLesson = { stepID: string; title: string; version: number | null }
+export const recentLessonsKey = 'kanshan.recent-lessons'
+
+export function studyStorageKey(userID: string, name: string) {
+  return `kanshan.study.${encodeURIComponent(userID)}.${name}`
+}
+
+function isRecentLesson(lesson: RecentLesson | null | undefined): lesson is RecentLesson {
+  return typeof lesson?.stepID === 'string' && typeof lesson.title === 'string' &&
+    (lesson.version === null || Number.isSafeInteger(lesson.version) && lesson.version > 0)
+}
+
+function readLegacyLessons(): Map<string, RecentLesson> {
+  try {
+    const entries = JSON.parse(sessionStorage.getItem(recentLessonsKey) || '[]')
+    if (Array.isArray(entries)) {
+      return new Map(entries.filter(entry => Array.isArray(entry) && typeof entry[0] === 'string' && isRecentLesson(entry[1])))
+    }
+  } catch { /* Fall back to the default stage when storage is unavailable. */ }
+  return new Map()
+}
+
+export function readRecentLessons(userID: string, goals: readonly Goal[]): Map<string, RecentLesson> {
+  const legacy = readLegacyLessons()
+  const lessons = new Map<string, RecentLesson>()
+  for (const goal of goals) {
+    const key = studyStorageKey(userID, `lesson.${goal.conversation_id}`)
+    let saved = legacy.get(goal.conversation_id)
+    try {
+      const stored = JSON.parse(localStorage.getItem(key) || 'null')
+      if (isRecentLesson(stored)) saved = stored
+      else if (saved) localStorage.setItem(key, JSON.stringify(saved))
+    } catch { /* Use the previous tab data when durable storage is unavailable. */ }
+    if (saved) lessons.set(goal.conversation_id, saved)
+  }
+  return lessons
+}
+
+export function readRecentGoal(userID: string, goals: readonly Goal[]) {
+  try {
+    const saved = localStorage.getItem(studyStorageKey(userID, 'goal'))
+    return goals.some(goal => goal.id === saved) ? saved : null
+  } catch { return null }
+}
+
+export function saveRecentLesson(userID: string, goal: Goal, lesson: RecentLesson) {
+  try {
+    localStorage.setItem(studyStorageKey(userID, `lesson.${goal.conversation_id}`), JSON.stringify(lesson))
+    localStorage.setItem(studyStorageKey(userID, 'goal'), goal.id)
+  } catch { /* The workspace can still remember lessons in memory. */ }
+}
+
+export function recentLessonFor(goal: Goal, recentLessons: ReadonlyMap<string, RecentLesson>) {
+  const lesson = recentLessons.get(goal.conversation_id)
+  if (!lesson) return null
+  if (lesson.version !== null) return lesson.version <= goal.path_version ? lesson : null
+  const step = goal.steps.find(item => item.id === lesson.stepID)
+  return step ? { ...lesson, title: step.title } : null
+}

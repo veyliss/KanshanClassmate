@@ -1,7 +1,4 @@
-.companion-settings { margin-bottom: 34px; padding-bottom: 28px; border-bottom: 1px solid var(--line, #d9e1d7); color: var(--ink, #193d34); }
-.companion-settings-heading { display: flex; align-items: center; gap: 14px; margin-bottom: 15px; }
-.companion-settings-heading > span { display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; border-radius: 13px; background: var(--mist, #e5efeb); color: var(--accent, #216555); }
-.companion-settings-heading h2 { margin: 0; font: 600 1.45rem/1.55 'Songti SC', STSong, SimSun, serif; letter-spacing: 0; }
+.companion-settings { max-width: 720px; color: var(--ink, #193d34); }
 .companion-settings-list { padding: 0 19px; border: 1px solid var(--line, #d9e1d7); border-radius: 12px; background: #fff; }
 .companion-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 82px; padding-block: 17px; }
 .companion-settings-row + .companion-settings-row { border-top: 1px solid var(--line, #d9e1d7); }
@@ -15,7 +12,7 @@
 .companion-settings-feedback p { margin: 0; }
 .companion-settings-feedback.is-error { color: #864a32; }
 .companion-settings-feedback button { min-height: 32px; padding: 3px 10px; border-color: #dbc9b7; color: inherit; font-size: .77rem; }
-.companion-settings :is(button, input, h2):focus-visible { outline: 2px solid #216555; outline-offset: 3px; }
+.companion-settings :is(button, input):focus-visible { outline: 2px solid #216555; outline-offset: 3px; }
 
 .companion-greeting { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 21px; padding: 12px 14px; border-left: 2px solid #abc4ac; border-radius: 4px 9px 9px 4px; background: #ecf3e7; color: #244e3e; }
 .companion-greeting-message { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 9px; }
@@ -29,10 +26,6 @@
 .partner-dialog .partner-settings { min-height: 32px; margin-top: 10px; padding: 4px 8px; border: 0; background: transparent; color: var(--accent, #216555); font-size: .8rem; }
 .partner-dialog .partner-settings:hover:enabled { background: transparent; text-decoration: underline; text-underline-offset: 4px; }
 @media (max-width: 640px) {
-  .companion-settings { margin-bottom: 26px; padding-bottom: 22px; }
-  .companion-settings-heading { gap: 11px; }
-  .companion-settings-heading > span { width: 43px; height: 43px; }
-  .companion-settings-heading h2 { font-size: 1.35rem; }
   .companion-settings-list { padding-inline: 13px; }
   .companion-settings-row { min-height: 78px; gap: 12px; padding-block: 15px; }
   .companion-settings-row strong { font-size: .86rem; }

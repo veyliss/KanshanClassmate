@@ -1,6 +1,6 @@
-import { checkedFetch } from './api'
+import { checkedFetch, type ReplyInput } from './api'
 
-export async function readReply(conversationID: string, input: { content: string; step_id?: string }, requestID: string, signal: AbortSignal, onEvent: (event: string, data: unknown) => void) {
+export async function readReply(conversationID: string, input: ReplyInput, requestID: string, signal: AbortSignal, onEvent: (event: string, data: unknown) => void) {
   const response = await checkedFetch(`/conversations/${encodeURIComponent(conversationID)}/messages`, {
     method: 'POST', signal, headers: { 'Idempotency-Key': requestID, Accept: 'text/event-stream' }, body: JSON.stringify(input),
   })

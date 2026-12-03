@@ -95,8 +95,14 @@ a { color: var(--accent); text-underline-offset: .2em; }
 .cover-copy h2 { margin: 13px 0 9px; font: 750 clamp(1.85rem, 3.05vw, 3.02rem)/1.35 var(--display); letter-spacing: -.042em; color: #fff7df; overflow-wrap: anywhere; }
 .cover-copy p { max-width: 30em; color: #e5ecdd; font-size: .9rem; line-height: 1.8; overflow-wrap: anywhere; }
 .has-goal .cover-copy h2 { font-size: clamp(1.68rem, 2.55vw, 2.5rem); }
-.cover-continue { margin-top: 15px; background: #ffefd1; color: #294e3c; border: 0; min-height: 40px; padding-inline: 15px; }
+.cover-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 15px; }
+.cover-continue { background: #ffefd1; color: #294e3c; border: 0; min-height: 40px; padding-inline: 15px; }
 .cover-continue:hover:enabled { background: #fff8e8; }
+.cover-next {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 38px; padding: 5px 8px;
+  border-color: #ffffff55; background: #14443980; color: #fff8e8; font-size: .8rem;
+}
+.cover-next:hover:enabled { background: #376556; border-color: #ffffff88; }
 .goal-entry { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(245px, 1fr); align-items: stretch; gap: 20px; }
 .home-view > #create-goal-area:not([hidden]) { margin-top: 22px; }
 .goal-form, .inspiration, .home-path, .other-goals, .path-overview {
@@ -268,7 +274,8 @@ a { color: var(--accent); text-underline-offset: .2em; }
   .cover-copy h2 { margin: 10px 0 7px; font-size: clamp(1.45rem, 6.1vw, 2.1rem); line-height: 1.45; }
   .cover-copy p { max-width: 18em; font-size: .77rem; text-wrap: balance; }
   .has-goal .cover-copy h2 { font-size: 1.45rem; }
-  .cover-continue { font-size: .77rem; margin-top: 10px; }
+  .cover-actions { margin-top: 10px; }
+  .cover-continue, .cover-next { font-size: .77rem; }
   .goal-entry { grid-template-columns: minmax(0, 1fr); gap: 13px; }
   .home-view > #create-goal-area:not([hidden]) { margin-top: 14px; }
   .goal-form, .inspiration, .home-path, .other-goals, .path-overview { border-radius: 11px; padding: 17px; }
