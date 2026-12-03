@@ -222,6 +222,80 @@ paths:
               schema: {$ref: '#/components/schemas/Completion'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /knowledge-cards:
+    get:
+      operationId: getKnowledgeCards
+      summary: 查看自己保存的知识卡片
+      description: 按保存时间倒序返回摘要。省略 goal_id 或传空值时返回该用户的全部卡片。不存在或不属于该用户的目标返回空数组。
+      parameters:
+        - name: goal_id
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: 卡片摘要列表，没有卡片时返回空数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/KnowledgeCardSummary'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/StorageError'}
+    post:
+      operationId: saveKnowledgeCard
+      summary: 将已完成的助手回答保存为知识卡片
+      description: |
+        只接受属于当前用户、状态为 completed 且正文包含非空白内容的 assistant 消息。
+        保存操作按用户和原消息去重。重复保存仍返回 201 和同一卡片 ID。
+        不存在、不属于当前用户、用户消息、未完成或空白回答统一返回 404。
+        请求体上限为 16 KiB，只接受 message_id 字段以及单个 JSON 对象。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message_id]
+              properties:
+                message_id: {$ref: '#/components/schemas/Id', description: 要保存的助手消息标识，不能只包含空白。}
+      responses:
+        '201':
+          description: 已保存或此前已保存的完整知识卡片
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeCard'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /knowledge-cards/{card_id}:
+    parameters:
+      - name: card_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    get:
+      operationId: getKnowledgeCard
+      summary: 查看知识卡片正文、原消息和来源
+      responses:
+        '200':
+          description: 当前用户名下的完整知识卡片
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeCard'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+    delete:
+      operationId: deleteKnowledgeCard
+      summary: 删除自己保存的知识卡片
+      description: 仅删除当前用户的保存记录，原回答与来源仍可在对话中查看。卡片已不存在或归属其他用户时也返回 204。
+      responses:
+        '204': {description: 当前用户名下已无此卡片，响应体为空}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/StorageError'}
   /memories:
     get:
       operationId: getMemories
@@ -314,6 +388,25 @@ components:
         companion_state: {$ref: '#/components/schemas/CompanionState'}
         sources: {type: array, items: {$ref: '#/components/schemas/Source'}}
         created_at: {type: string, format: date-time}
+    KnowledgeCardSummary:
+      type: object
+      required: [id, message_id, goal_id, title, excerpt, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        message_id: {$ref: '#/components/schemas/Id', description: 原助手消息的标识，可在目标会话中追溯。}
+        goal_id: {$ref: '#/components/schemas/Id'}
+        step_id: {$ref: '#/components/schemas/Id', description: 原回答关联的学习阶段。旧消息没有阶段信息时省略。}
+        title: {type: string, description: 保存时记录阶段标题。没有关联阶段的历史回复使用目标标题。}
+        excerpt: {type: string, description: 原回答的前 160 个 Unicode 字符。}
+        created_at: {type: string, format: date-time, description: 保存卡片的时间。}
+    KnowledgeCard:
+      allOf:
+        - {$ref: '#/components/schemas/KnowledgeCardSummary'}
+        - type: object
+          required: [content, sources]
+          properties:
+            content: {type: string, minLength: 1, description: 原回答的完整正文。}
+            sources: {type: array, items: {$ref: '#/components/schemas/Source'}, description: 原回答保存的来源，无来源时返回空数组。}
     Completion:
       type: object
       required: [goal_id, step_id, xp_awarded, completed_at]
@@ -351,4 +444,7 @@ components:
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unavailable:
       description: 规划、模型或检索服务暂时不可用
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    StorageError:
+      description: 学习记录暂时无法读取或保存
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}

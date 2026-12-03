@@ -42,7 +42,58 @@ func TestUpgradeExistingVersionOneMemory(t *testing.T) {
 	if err = db.QueryRowContext(ctx, "SELECT step_id FROM messages WHERE id='old'").Scan(&legacyStep); err != nil {
 		t.Fatal(err)
 	}
-	if version != 3 || after != 0 || content != "先举例" || legacyStep.Valid {
+	if version != 4 || after != 0 || content != "先举例" || legacyStep.Valid {
 		t.Fatalf("unexpected upgraded data: %d %d %q", version, after, content)
+	}
+}
+
+func TestUpgradeVersionThreePreservesCardSourceMessages(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "version-three.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.ExecContext(ctx, initialSchema+memoryContextSchema+messageStepSchema); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO users(id,session_token_hash) VALUES('learner',randomblob(32));
+	INSERT INTO learning_goals(id,user_id,client_request_id,input) VALUES('g','learner','key','学 Go');
+	INSERT INTO learning_steps(id,goal_id,position,title,description) VALUES('stage','g',1,'Channel','同步练习');
+	INSERT INTO conversations(id,user_id,goal_id) VALUES('c','learner','g');
+	INSERT INTO messages(id,conversation_id,request_id,role,content,status)
+	VALUES('legacy','c','old-key','assistant','旧回复正文','completed');
+	INSERT INTO source_refs(id,message_id,title,excerpt,url) VALUES('ref','legacy','知乎原文','摘要','https://www.zhihu.com/question/1');
+	PRAGMA user_version=3;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var version, references int
+	var content string
+	var stepID sql.NullString
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRowContext(ctx, "SELECT content,step_id FROM messages WHERE id='legacy'").Scan(&content, &stepID); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM source_refs WHERE message_id='legacy'").Scan(&references); err != nil {
+		t.Fatal(err)
+	}
+	if version != 4 || content != "旧回复正文" || stepID.Valid || references != 1 {
+		t.Fatalf("upgraded history changed: version=%d content=%q step=%v references=%d", version, content, stepID, references)
+	}
+	if _, err = db.ExecContext(ctx, "INSERT INTO knowledge_cards(id,message_id,title) VALUES('card','legacy','学 Go')"); err != nil {
+		t.Fatal(err)
+	}
+	if err = Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var cards int
+	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM knowledge_cards WHERE message_id='legacy'").Scan(&cards); err != nil || cards != 1 {
+		t.Fatalf("reapplying migration changed saved cards: %d %v", cards, err)
 	}
 }

@@ -24,5 +24,6 @@ func NewRouter(db *sql.DB, client *provider.Client) *gin.Engine {
 	})
 	routes := registerLearning(router, &learningAPI{db: db, planner: client})
 	registerChat(routes, db, client)
+	registerKnowledgeCards(routes, db)
 	return router
 }
