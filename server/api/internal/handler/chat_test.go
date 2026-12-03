@@ -21,12 +21,12 @@ type teachingProbe struct {
 	searches   int
 	fail       bool
 	lastPrompt []provider.Turn
-	lastSearch string
+	lastSearch provider.SourceSearchOptions
 }
 
-func (p *teachingProbe) Search(_ context.Context, query string) ([]provider.Source, error) {
+func (p *teachingProbe) SearchSources(_ context.Context, options provider.SourceSearchOptions) ([]provider.Source, error) {
 	p.searches++
-	p.lastSearch = query
+	p.lastSearch = options
 	return []provider.Source{{ID: "upstream", Provider: "zhihu", Title: "Channel 的同步机制", Excerpt: "示例摘要", URL: "https://www.zhihu.com/question/123"}}, nil
 }
 func (p *teachingProbe) Teach(_ context.Context, turns []provider.Turn, send func(string) error) error {
@@ -116,8 +116,8 @@ func TestSelectedStageSurvivesRetryAndScopesSearch(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.teacher.lastPrompt[1].Content), &prompt); err != nil {
 		t.Fatal(err)
 	}
-	if prompt.Lesson.Stage != "Select" || prompt.Lesson.Task != "练习 Select" || f.teacher.lastSearch != "Select "+question {
-		t.Fatalf("wrong retry context: %+v %q", prompt.Lesson, f.teacher.lastSearch)
+	if prompt.Lesson.Stage != "Select" || prompt.Lesson.Task != "练习 Select" || f.teacher.lastSearch.Query != "Select" {
+		t.Fatalf("wrong retry context: %+v %+v", prompt.Lesson, f.teacher.lastSearch)
 	}
 	messages, err := repository.ChatHistory(t.Context(), f.db, "owner", "chat")
 	if err != nil || len(messages) != 2 || messages[0].StepID != "s2" || messages[1].StepID != "s2" {
@@ -125,6 +125,79 @@ func TestSelectedStageSurvivesRetryAndScopesSearch(t *testing.T) {
 	}
 	if r := post("review", "s2"); !strings.Contains(r.Body.String(), "event: done") || f.teacher.calls != 2 {
 		t.Fatalf("replay: %s", r.Body.String())
+	}
+}
+
+func TestExplicitSourceRequestsUseFocusedQueries(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, state string
+		search             provider.SourceSearchOptions
+	}{
+		{
+			name:  "stuck and asks for Zhihu original",
+			input: "我卡住了，请帮我找关于 Go 无缓冲 Channel 发送阻塞的知乎原文。", state: "encouraging",
+			search: provider.SourceSearchOptions{Query: "Channel Go 无缓冲 发送阻塞", ZhihuOnly: true},
+		},
+		{
+			name:  "preference and official docs",
+			input: "我喜欢先看图解，可以查一下 sync.Mutex 官方文档吗？", state: "curious",
+			search: provider.SourceSearchOptions{Query: "Channel sync.Mutex 官方文档", IncludeWeb: true},
+		},
+		{
+			name:  "requests search on Zhihu",
+			input: "帮我在知乎搜 Go 并发文章。", state: "curious",
+			search: provider.SourceSearchOptions{Query: "Channel Go 并发文章", ZhihuOnly: true},
+		},
+		{
+			name:  "limits search by declining external sites",
+			input: "帮我在知乎搜 Go 并发文章，不要搜索其他网站。", state: "curious",
+			search: provider.SourceSearchOptions{Query: "Channel Go 并发文章", ZhihuOnly: true},
+		},
+		{
+			name:  "tired but asks to search the web",
+			input: "我累了，但请帮我全网搜索 Go 并发资料。", state: "curious",
+			search: provider.SourceSearchOptions{Query: "Channel Go 并发资料", IncludeWeb: true},
+		},
+		{
+			name:  "explicitly declines search",
+			input: "不用搜索，请解释 Go Channel 是什么？", state: "idle",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLessonFixture(t)
+			r := f.post(t, "owner", "sources", tc.input)
+			stream := r.Body.String()
+			wantSearch := tc.search.Query != ""
+			if !strings.Contains(stream, "event: done") || !strings.Contains(stream, `"companion_state":"`+tc.state+`"`) ||
+				strings.Contains(stream, "event: sources") != wantSearch || f.teacher.lastSearch != tc.search {
+				t.Fatalf("search: %+v, want %+v; stream: %s", f.teacher.lastSearch, tc.search, stream)
+			}
+			if prompt := f.teacher.lastPrompt; len(prompt) == 0 || prompt[len(prompt)-1].Content != tc.input {
+				t.Fatalf("teaching did not receive original input: %+v", prompt)
+			}
+		})
+	}
+	intent := lessonSourceIntent("请找 Go 并发的官方文档，只看知乎原文。")
+	if !intent.explicit || !intent.zhihuOnly || intent.includeWeb {
+		t.Fatalf("explicit Zhihu constraint did not take priority: %+v", intent)
+	}
+}
+
+func TestSourceQueryUsesOnePriorQuestionForShortFollowUp(t *testing.T) {
+	f := newLessonFixture(t)
+	for _, turn := range []struct{ key, input string }{
+		{"old", "如何使用 WaitGroup？"},
+		{"recent", "如何使用 context.WithCancel？"},
+		{"preference", "我喜欢先看图解。"},
+		{"followup", "这部分有没有原文链接？"},
+	} {
+		if r := f.post(t, "owner", turn.key, turn.input); !strings.Contains(r.Body.String(), "event: done") {
+			t.Fatal(r.Body.String())
+		}
+	}
+	query := f.teacher.lastSearch.Query
+	if query != "Channel 使用 context.WithCancel" {
+		t.Fatalf("wrong follow-up search context: %q", query)
 	}
 }
 
@@ -330,6 +403,7 @@ func TestRestRequiresAffirmativeRequest(t *testing.T) {
 		{"tired but continuing", "我累了，但我还想继续学习，请继续解释 Channel", false},
 		{"continuing without punctuation", "我累了但我还想继续学习", false},
 		{"tired with teaching request", "今天有点累，请解释 Channel 的同步机制", false},
+		{"rest before future search", "我想休息一下，明天再找 Go 官方文档", true},
 		{"still wants to learn", "我有点累，不过我还想学 Go", false},
 		{"negative rest request", "我不想休息，请继续讲", false},
 		{"no need to rest", "不用休息", false},
@@ -375,6 +449,7 @@ func TestRestIntentRoutesTeachingAndPreservesProgress(t *testing.T) {
 		{"explicit rest", "我想休息一下", true},
 		{"casual rest", "先歇一会儿吧", true},
 		{"rest before tomorrow", "今天先学到这里，明天继续学习", true},
+		{"rest before future search", "我想休息一下，明天再找 Go 官方文档", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newLessonFixture(t)
@@ -411,8 +486,8 @@ func TestRestIntentRoutesTeachingAndPreservesProgress(t *testing.T) {
 				if f.teacher.calls != 1 || f.teacher.searches != 1 || history[1].State == "sleepy" || len(history[1].Sources) != 1 {
 					t.Fatalf("teaching was skipped: calls=%d searches=%d reply=%+v", f.teacher.calls, f.teacher.searches, history[1])
 				}
-				if f.teacher.lastSearch != "Channel "+test.input || f.teacher.lastPrompt[len(f.teacher.lastPrompt)-1].Content != test.input {
-					t.Fatalf("changed teaching request: search=%q prompt=%+v", f.teacher.lastSearch, f.teacher.lastPrompt)
+				if !strings.HasPrefix(f.teacher.lastSearch.Query, "Channel") || f.teacher.lastPrompt[len(f.teacher.lastPrompt)-1].Content != test.input {
+					t.Fatalf("changed teaching request: search=%+v prompt=%+v", f.teacher.lastSearch, f.teacher.lastPrompt)
 				}
 			}
 

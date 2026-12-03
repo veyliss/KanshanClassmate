@@ -82,6 +82,9 @@ func TestSearchKeepsOnlyVerifiedOriginalSources(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer test-secret" || r.Header.Get("X-Request-Timestamp") == "" || r.URL.Query().Get("Query") != "Go 并发" {
 			t.Error("search authentication/query missing")
 		}
+		if r.URL.Path != "/api/v1/content/zhihu_search" || r.URL.Query().Get("Count") != "10" {
+			t.Error("standalone Zhihu search must request ten results")
+		}
 		fmt.Fprint(w, `{"Code":0,"Data":{"Items":[
 			{"Title":"<em>Channel</em>","ContentText":"<em>并发</em> &amp; 通信，i < n","Url":"https://www.zhihu.com/question/1?utm_source=openapi"},
 			{"Title":"Repeat","Url":"https://www.zhihu.com/question/1?utm_source=openapi"},

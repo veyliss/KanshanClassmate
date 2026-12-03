@@ -678,7 +678,7 @@ components:
           items: {$ref: '#/components/schemas/PathDraftStep'}
     Source:
       type: object
-      description: 由知乎检索适配器根据真实响应整理。摘要可为空，链接指向来源原文。
+      description: 由知乎站内或全网搜索结果整理。摘要可为空，发布站点取自原文 URL 的 hostname。
       required: [id, title, excerpt, url, provider]
       properties:
         id: {$ref: '#/components/schemas/Id'}
@@ -686,10 +686,13 @@ components:
         excerpt: {type: string}
         url:
           type: string
-          format: uri
-          pattern: '^https://'
-          description: 适配器解析 URL 并验证 hostname 为 zhihu.com 或其子域，保留来源原文链接的路径和查询参数。
-        provider: {type: string, const: zhihu}
+          format: iri
+          pattern: '^[Hh][Tt][Tt][Pp][Ss]://'
+          description: 经过校验的原文 HTTPS 链接，保留路径、查询参数和定位片段。
+        provider:
+          type: string
+          const: zhihu
+          description: 提供检索的服务。来源发布站点以原文 URL 为准。
     Message:
       type: object
       required: [id, request_id, role, content, status, sources, created_at]

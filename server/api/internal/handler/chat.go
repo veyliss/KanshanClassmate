@@ -18,7 +18,7 @@ import (
 )
 
 type teacher interface {
-	Search(context.Context, string) ([]provider.Source, error)
+	SearchSources(context.Context, provider.SourceSearchOptions) ([]provider.Source, error)
 	Teach(context.Context, []provider.Turn, func(string) error) error
 }
 
@@ -177,17 +177,18 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 		return nil, err
 	}
 	memory := learningMemory(input, lesson.Stage)
-	switch {
-	case trouble(input):
+	encouraging := trouble(input)
+	if encouraging {
 		if err = setState("encouraging"); err != nil {
 			return nil, err
 		}
-	case needsSources(input, len(history) > 0) && memory == nil:
-		query := input
-		if utf8.RuneCountInString(query) > 200 {
-			query = string([]rune(query)[:200])
-		}
-		sources, err := api.teacher.Search(ctx, strings.TrimSpace(lesson.Stage+" "+query))
+	}
+	intent := lessonSourceIntent(input)
+	if !intent.skip && (intent.explicit || (!encouraging && memory == nil && needsSources(input, len(history) > 0))) {
+		query := lessonSearchQuery(lesson, history, input)
+		sources, err := api.teacher.SearchSources(ctx, provider.SourceSearchOptions{
+			Query: query, ZhihuOnly: intent.zhihuOnly, IncludeWeb: intent.includeWeb,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +202,7 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 		if err = sendEvent(c, "sources", gin.H{"sources": sources}); err != nil {
 			return nil, err
 		}
-		if len(sources) > 0 {
+		if len(sources) > 0 && !encouraging {
 			if err = setState("curious"); err != nil {
 				return nil, err
 			}
