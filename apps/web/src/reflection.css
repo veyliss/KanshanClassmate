@@ -51,6 +51,38 @@
 .growth-next h3 { margin: 20px 0 5px; font-size: 1.12rem; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
 .growth-next p { margin: 0 0 23px; overflow-wrap: anywhere; font-size: .84rem; }
 .growth-next .primary, .reflection-empty .primary { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 42px; padding: 8px 15px; font-size: .85rem; }
+.daily-summary { padding-block: 3px 24px; }
+.daily-summary-heading { align-items: center; flex-wrap: wrap; gap: 14px; }
+.daily-summary-heading h2 { font-family: 'Songti SC', STSong, SimSun, serif; font-size: 1.55rem; letter-spacing: 0; }
+.daily-summary-date-controls { display: flex; align-items: center; gap: 7px; }
+.daily-summary-date-controls > button { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 5px 10px; border-color: var(--line); background: transparent; color: var(--accent); font-size: .79rem; }
+.daily-summary-date-controls > button[aria-label='前一天'] { width: 36px; padding-inline: 0; }
+.daily-summary-date-controls > button[aria-label='前一天'] svg { transform: rotate(180deg); }
+.daily-summary-date-controls input { width: 157px; min-width: 0; min-height: 38px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; }
+.daily-summary-date-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; margin: 19px 0 3px; color: var(--ink); font-size: .96rem; }
+.daily-summary-date-label > span { color: var(--accent); font-size: .74rem; }
+.daily-summary-timezone { margin: 0; color: var(--muted); font-size: .74rem; }
+.daily-summary-metrics { display: flex; flex-wrap: wrap; gap: clamp(25px, 4vw, 60px); margin: 23px 0 28px; }
+.daily-summary-metrics > div { display: flex; align-items: baseline; gap: 12px; }
+.daily-summary-metrics dt { color: var(--muted); font-size: .82rem; }
+.daily-summary-metrics dd { margin: 0; color: var(--accent); font-size: 1.6rem; line-height: 1.4; font-weight: 550; font-variant-numeric: tabular-nums; }
+.daily-summary-metrics small { font-size: .75rem; font-weight: 400; }
+.daily-summary-records { padding-top: 1px; }
+.daily-summary-records .growth-entry h4 { margin-top: 4px; }
+.daily-summary-empty { padding: 17px 0 28px; }
+.daily-summary-empty h3 { margin: 0 0 7px; font-size: 1.03rem; }
+.daily-summary-empty p { margin: 0; max-width: 30em; color: var(--muted); font-size: .85rem; line-height: 1.8; }
+.daily-summary-status { margin: 28px 0; color: var(--muted); font-size: .88rem; }
+.daily-summary-error { margin: 23px 0 9px; color: #874a32; font-size: .86rem; }
+.daily-summary-error p { margin: 0 0 9px; }
+.daily-summary-error button { min-height: 36px; padding: 5px 12px; border-color: #d7c5b4; color: #874a32; font-size: .79rem; background: #fff; }
+.growth-recent { margin-top: 9px; border-top: 1px solid var(--line); }
+.growth-recent > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 19px 0; cursor: pointer; list-style: none; }
+.growth-recent > summary::-webkit-details-marker { display: none; }
+.growth-recent > summary h2 { margin: 0; font-size: 1.03rem; font-weight: 600; }
+.growth-recent > summary > span { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: .74rem; }
+.growth-recent[open] > summary svg { transform: rotate(180deg); }
+.growth-recent > .growth-days { padding-bottom: 12px; }
 .reflection-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 44px 20px; gap: 6px; text-align: center; }
 .reflection-empty-mark { display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: 8px; border-radius: 50%; color: var(--accent); background-color: #e6efe3; }
 .reflection-empty h3 { margin: 0; font-size: 1.15rem; font-weight: 630; }
@@ -101,6 +133,16 @@
   .growth-next .primary { grid-column: 2; grid-row: 2 / span 2; }
 }
 @media (max-width: 560px) {
+  .daily-summary-heading { gap: 12px; }
+  .daily-summary-heading h2 { font-size: 1.4rem; }
+  .daily-summary-date-controls { width: 100%; gap: 6px; }
+  .daily-summary-date-controls input { flex: 1; max-width: 175px; }
+  .daily-summary-date-controls > .daily-summary-today { margin-left: auto; padding-inline: 8px; font-size: .75rem; white-space: nowrap; }
+  .daily-summary-date-label { margin-top: 16px; font-size: .89rem; }
+  .daily-summary-metrics { gap: 13px 25px; margin: 19px 0 24px; }
+  .daily-summary-metrics > div { gap: 7px; }
+  .daily-summary-metrics dt { font-size: .76rem; }
+  .daily-summary-metrics dd { font-size: 1.4rem; }
   .growth-summary { grid-template-columns: 1fr 1fr 1fr; padding: 20px 12px; margin-bottom: 23px; border-radius: 14px; }
   .growth-summary > div { padding-left: 6px; }
   .growth-summary > div + div { padding-left: 12px; }

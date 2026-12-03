@@ -8,6 +8,9 @@ export type Message = { id: string; request_id: string; step_id?: string; role: 
 export type Memory = { id: string; kind: 'preference' | 'learning'; content: string; updated_at: string }
 export type KnowledgeCardSummary = { id: string; message_id: string; goal_id: string; step_id?: string; title: string; excerpt: string; created_at: string }
 export type KnowledgeCard = KnowledgeCardSummary & { content: string; sources: Source[] }
+export type LearningSummaryRecord = { goal_id: string; goal_title: string; step_id: string; step_title: string; xp_awarded: number; completed_at: string }
+export type LearningSummaryTask = { goal_id: string; goal_title: string; step_id: string; step_title: string; step_position: number; step_count: number }
+export type LearningSummary = { date: string; timezone: string; total_xp: number; completed_count: number; records: LearningSummaryRecord[]; next_task: LearningSummaryTask | null }
 
 export class APIError extends Error {
   constructor(public status: number, public code: string, message: string, public sessionRevision = getSessionRevision()) { super(message) }

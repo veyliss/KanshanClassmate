@@ -68,6 +68,7 @@ export function App() {
   const mounted = useRef(true)
   const navigationVersion = useRef(0)
   const sessionRecovery = useRef<Promise<void> | null>(null)
+  const continuationRequest = useRef(0)
   const renderedSession = getSessionRevision()
   const goal = home?.goals.find(item => item.id === goalID) || home?.goals.find(item => item.id === home.current_goal_id) || null
   const nextStep = goal?.steps.find(item => !item.completed)
@@ -88,6 +89,7 @@ export function App() {
   const navigate = useCallback((next: View) => {
     if (viewFromURL() !== next) {
       const url = new URL(location.href)
+      url.searchParams.delete('date')
       if (next === 'home') url.searchParams.delete('tab')
       else url.searchParams.set('tab', next)
       history.pushState(null, '', url)
@@ -254,7 +256,30 @@ export function App() {
     navigate('learn')
   }
 
-  function continueTo(selectedGoal: string, selectedStep: string) {
+  async function continueTo(selectedGoal: string, selectedStep: string) {
+    const request = ++continuationRequest.current
+    const containsStage = (data: Home | null | undefined) => data?.goals.some(item => item.id === selectedGoal && item.steps.some(stage => stage.id === selectedStep))
+    if (!containsStage(home)) {
+      const version = navigationVersion.current, session = getSessionRevision()
+      const current = () => mounted.current && request === continuationRequest.current && version === navigationVersion.current && session === getSessionRevision()
+      setError('')
+      setNotice('正在确认学习阶段…')
+      try {
+        const data = await loadHome(undefined, version)
+        if (!current()) return
+        if (!containsStage(data)) {
+          setNotice('')
+          setError(data ? '这段学习记录目前无法打开，请重新读取记录后重试。' : '学习进度已更新，请再次打开这个阶段。')
+          return
+        }
+      } catch (cause) {
+        if (!current()) return
+        try { await recoverSession(cause) } catch (failure) {
+          if (current()) { setNotice(''); setError(errorMessage(failure)) }
+        }
+        return
+      }
+    }
     selectGoal(selectedGoal)
     setStepID(selectedStep)
     navigate('learn')
@@ -492,7 +517,7 @@ export function App() {
               : <section className="empty"><Icon name="book" size={31} /><h2>开启第一段学习对话</h2>
                 <p>先定一个目标，再跟看山一起开始第一阶段。</p>
                 <button className="primary" onClick={newGoal}>创建学习目标<Icon name="arrowRight" size={16} /></button></section>)}
-            {view === 'growth' && <Growth home={home} onContinue={continueTo} onCreateGoal={newGoal} />}
+            {view === 'growth' && <Growth home={home} onContinue={continueTo} onCreateGoal={newGoal} onUnauthorized={recoverSession} />}
             {view === 'settings' && <Memories onUnauthorized={recoverSession} hasGoals={home.goals.length > 0}
               onOpenLearning={goal ? () => beginLearning() : newGoal} />}
           </div>}
