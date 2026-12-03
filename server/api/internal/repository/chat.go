@@ -95,8 +95,10 @@ func replyStep(ctx context.Context, tx *sql.Tx, goalID, requested string) (strin
 		err := tx.QueryRowContext(ctx, "SELECT id FROM learning_steps WHERE goal_id=? AND id=?", goalID, requested).Scan(&id)
 		return id, err
 	}
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT s.id FROM learning_steps s
-		LEFT JOIN learning_records r ON r.step_id=s.id WHERE s.goal_id=? AND r.step_id IS NULL ORDER BY s.position LIMIT 1),'')`, goalID).Scan(&id)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT s.id FROM learning_goals g
+		JOIN path_version_steps p ON p.goal_id=g.id AND p.version=g.path_version
+		JOIN learning_steps s ON s.id=p.step_id LEFT JOIN learning_records r ON r.step_id=s.id
+		WHERE g.id=? AND r.step_id IS NULL ORDER BY p.position LIMIT 1),'')`, goalID).Scan(&id)
 	return id, err
 }
 

@@ -152,6 +152,10 @@ func (api *learningAPI) home(c *gin.Context) {
 
 func (api *learningAPI) completion(c *gin.Context) {
 	item, err := repository.CompleteStep(c.Request.Context(), api.db, c.GetString("user_id"), c.Param("goal_id"), c.Param("step_id"))
+	if errors.Is(err, repository.ErrPathChanged) {
+		fail(c, http.StatusConflict, "path_changed", "学习路径已更新，请刷新后选择当前阶段。")
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(c, 404, "not_found", "找不到该学习阶段。")
 		return

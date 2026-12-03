@@ -51,6 +51,7 @@
 }
 .learning-space .learning-space-complete:hover:enabled { border-color: var(--chat-accent); background: #edf3ed; }
 .learning-space .learning-space-complete:disabled { opacity: .65; }
+.learning-space-history-note { margin: 0; padding: 0 var(--chat-gutter) 9px; color: var(--chat-muted); font-size: .75rem; }
 .learning-space-task-detail {
   max-height: min(24dvh, 11rem); overflow-y: auto; padding: 0 var(--chat-gutter) 12px;
   color: var(--chat-muted); font-size: .88rem;

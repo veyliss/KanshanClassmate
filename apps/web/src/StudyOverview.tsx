@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import type { Goal, Home } from './api'
+import type { Goal, Home, PathVersion } from './api'
+import { PathAdjustment } from './PathAdjustment'
 import mountainJournal from './assets/mountain-journal.jpg'
 
 export function Cover({ goal, onLearn }: { goal: Goal | null; onLearn: (id: string) => void }) {
@@ -39,16 +40,29 @@ export function FootprintSummary({ home, onOpen }: { home: Home; onOpen: () => v
   </section>
 }
 
-export function Roadmap({ goal, initialStepID, onLearn, onNew }: {
-  goal: Goal; initialStepID: string | null; onLearn: (id: string) => void; onNew: () => void
+export function Roadmap({ goal, initialStepID, onLearn, onNew, onLearnHistory, onPathChanged, onUnauthorized }: {
+  goal: Goal
+  initialStepID: string | null
+  onLearn: (id: string) => void
+  onNew: () => void
+  onLearnHistory: (stepID: string, version: PathVersion) => void
+  onPathChanged: () => Promise<void>
+  onUnauthorized: (cause: unknown) => Promise<void>
 }) {
   const next = goal.steps.find(item => !item.completed)
   const [expanded, setExpanded] = useState<string | null>(() =>
     goal.steps.find(item => item.id === initialStepID)?.id || next?.id || goal.steps[0]?.id || null)
+  const version = useRef(goal.path_version)
+  useEffect(() => {
+    const changed = version.current !== goal.path_version
+    version.current = goal.path_version
+    setExpanded(current => changed || (current && !goal.steps.some(step => step.id === current))
+      ? next?.id || goal.steps[0]?.id || null : current)
+  }, [goal.path_version, goal.steps, next?.id])
   return <section className="roadmap-view">
     <div className="path-overview">
       <div className="path-overview-copy">
-        <span className="section-kicker"><Icon name="route" size={16} />当前目标</span>
+        <span className="section-kicker"><Icon name="route" size={16} />当前目标<span className="path-current-version">第 {goal.path_version} 版</span></span>
         <h2>{goal.title}</h2>
       </div>
       <Progress goal={goal} />
@@ -70,7 +84,7 @@ export function Roadmap({ goal, initialStepID, onLearn, onNew }: {
             </button></h3>
             <div hidden={!open} id={'details-' + step.id} className="step-detail">
               <p>{step.description}</p>
-              <button type="button" className={current ? 'primary' : 'secondary'} onClick={() => onLearn(step.id)}>
+              <button type="button" className={(current ? 'primary' : 'secondary') + ' path-current-learn'} data-step-id={step.id} onClick={() => onLearn(step.id)}>
                 {step.completed ? '回顾这一阶段' : '学习这一阶段'}<Icon name="arrowRight" size={16} />
               </button>
             </div>
@@ -78,5 +92,6 @@ export function Roadmap({ goal, initialStepID, onLearn, onNew }: {
         </li>
       })}
     </ol>
+    <PathAdjustment key={goal.id} goal={goal} onLearn={onLearn} onLearnHistory={onLearnHistory} onPathChanged={onPathChanged} onUnauthorized={onUnauthorized} />
   </section>
 }

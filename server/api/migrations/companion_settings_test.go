@@ -46,7 +46,7 @@ func TestVersionFiveCompanionMigrationPreservesExistingAppData(t *testing.T) {
 		Scan(&goals, &sources, &cards, &reviews, &xp, &settings, &after); err != nil {
 		t.Fatal(err)
 	}
-	if version != 6 || goals != 1 || sources != 1 || cards != 1 || reviews != 1 || xp != 10 || settings != 0 || after != 1 {
+	if version != 7 || goals != 1 || sources != 1 || cards != 1 || reviews != 1 || xp != 10 || settings != 0 || after != 1 {
 		t.Fatalf("migration changed existing app data: version=%d goals=%d sources=%d cards=%d reviews=%d xp=%d settings=%d after=%d", version, goals, sources, cards, reviews, xp, settings, after)
 	}
 	if _, err := db.ExecContext(ctx, "INSERT INTO companion_settings(user_id) VALUES('learner')"); err != nil {

@@ -12,7 +12,25 @@ import { draftWithReviewQuestion } from './reviewTask'
 import { captureReadingPosition, restoreReadingPosition, type ConversationReading } from './conversationReading'
 import './learn.css'
 
-type Props = { readingPositions: Map<string, ConversationReading>; onOpenPartner: () => void; headerLeading?: ReactNode; headerActions?: ReactNode; focusVersion: number; goal: Goal; step: Step; onState: (state: CompanionState) => void; onUnauthorized: (cause: unknown) => Promise<void>; completing: boolean; onComplete: () => void; promptRequest?: { id: number; text: string }; reviewID?: string | null; onExitReview: () => void; onRestCommitted: () => void }
+type Props = {
+  readingPositions: Map<string, ConversationReading>
+  onOpenPartner: () => void
+  headerLeading?: ReactNode
+  headerActions?: ReactNode
+  focusVersion: number
+  goal: Goal
+  step: Step
+  onState: (state: CompanionState) => void
+  onUnauthorized: (cause: unknown) => Promise<void>
+  completing: boolean
+  onComplete: () => void
+  promptRequest?: { id: number; text: string }
+  reviewID?: string | null
+  onExitReview: () => void
+  onRestCommitted: () => void
+  historicalVersion?: number
+  retired?: boolean
+}
 const states = new Set<CompanionState>(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 // Models sometimes include the ordinal in a generated title. The stage track supplies it here.
 function stageTitle(title: string) {
@@ -23,7 +41,11 @@ function readDraft(key: string) {
   try { return sessionStorage.getItem(key) || '' } catch { return '' }
 }
 
-export function Learn({ readingPositions, onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState, onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview, onRestCommitted }: Props) {
+export function Learn({
+  readingPositions, onOpenPartner, headerLeading, headerActions, focusVersion, goal, step, onState,
+  onUnauthorized, completing, onComplete, promptRequest, reviewID, onExitReview, onRestCommitted,
+  historicalVersion, retired,
+}: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const [messages, setMessages] = useState<Message[]>([])
   const readingScope = `${goal.conversation_id}.${step.id}`
@@ -322,13 +344,14 @@ export function Learn({ readingPositions, onOpenPartner, headerLeading, headerAc
               <Icon name="book" size={15} /><span>知识卡片</span>
             </button>
             {headerActions}
-            <button type="button" className="learning-space-complete" onClick={onComplete}
+            {!retired && <button type="button" className="learning-space-complete" onClick={onComplete}
               disabled={step.completed || completing || streaming}
               title={step.completed ? '已完成' : completing ? '保存中…' : '完成阶段'}>
               <Icon name="check" size={15} /><span>{step.completed ? '已完成' : completing ? '保存中…' : '完成阶段'}</span>
-            </button>
+            </button>}
           </div>
         </div>
+        {historicalVersion !== undefined && <p className="learning-space-history-note">历史路径 · 第 {historicalVersion} 版</p>}
         <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
           {titleClipped && <strong>{stage}</strong>}
           <p>{step.description}</p>
