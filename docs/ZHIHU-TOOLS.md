@@ -59,6 +59,12 @@ docker compose exec api zhihu-tools list
 npm run zhihu:tools -- -env-file ../../.env call zhida --input '{"model":"zhida-thinking-1p5","messages":[{"role":"user","content":"解释 Go Channel 的阻塞行为"}]}' --stream
 ```
 
+### 探索页
+
+打开「探索」查看知乎热榜。榜单读取最多 10 条，按上游排名显示，成功结果缓存 5 分钟。点击「设为学习目标」会带入现有目标表单，确认后生成学习路径。[知乎热榜文档](https://developer.zhihu.com/docs?key=hot_list)
+
+从探索页进入「知乎直答」即可单独提问。页面流式显示正文并标明「由知乎直答生成」，可停止或重试。直答使用 `ZHIHU_ZHIDA_MODEL` 和 `ZHIHU_TIMEOUT`。恢复真实联调时，可用 `quota` 工具查询 `hot_list` 与 `zhida_openai` 的额度。[直答文档](https://developer.zhihu.com/docs?key=zhida) · [额度查询文档](https://developer.zhihu.com/docs?key=quota)
+
 ### 检索与知识库
 
 ```sh
@@ -107,6 +113,6 @@ answer, err := client.Chat(ctx, zhihu.ChatRequest{
 })
 ```
 
-教学流程复用此模块进行知乎站内搜索，按需补搜全网，并在命中配置的主题时并行检索专题库。公开检索与专题库共享 15 秒预算，专题库最多等待 6 秒。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和流式教学使用独立配置的 DeepSeek 或其他兼容模型。知乎直答由工具调用入口按需调用。[模型与知乎配置](../README.md#模型与知乎配置)
+教学流程复用此模块进行知乎站内搜索，按需补搜全网，并在命中配置的主题时并行检索专题库。公开检索与专题库共享 15 秒预算，专题库最多等待 6 秒。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和流式教学使用独立配置的 DeepSeek 或其他兼容模型。探索页和工具入口都可以按需调用知乎直答。[模型与知乎配置](../README.md#模型与知乎配置)
 
 本轮测试使用本地 HTTP 上游，真实账号授权、额度和生成效果保留到后续联调验收。
