@@ -209,10 +209,11 @@ export function App() {
     const revision = getSessionRevision()
     const data = await api<Home>('/home')
     if (!mounted.current || request !== homeRequest.current || revision !== getSessionRevision()) return
+    const preferredGoalID = version === navigationVersion.current ? preferred : undefined
     setHome(data)
     setSyncError('')
     setGoalID(previous => (
-      (version === navigationVersion.current && preferred) ||
+      preferredGoalID ||
       (data.goals.some(item => item.id === previous) ? previous : data.current_goal_id)
     ))
     return data
@@ -443,6 +444,8 @@ export function App() {
     if (navigation !== navigationVersion.current) return
     const updated = data.goals.find(item => item.id === id)
     setStepID(updated?.steps.find(item => !item.completed)?.id ?? null)
+    setSelectedVersion(null)
+    setHistoricalLesson(null)
   }
 
   async function createGoal(event: FormEvent) {
@@ -483,6 +486,8 @@ export function App() {
       if (requestVersion === navigationVersion.current) {
         if (data) {
           setStepID(null)
+          setSelectedVersion(null)
+          setHistoricalLesson(null)
           navigate('roadmap')
         }
         setState('curious')
