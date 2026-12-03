@@ -55,6 +55,56 @@ paths:
                 required: [user_id]
                 properties:
                   user_id: {$ref: '#/components/schemas/Id'}
+  /companion/settings:
+    get:
+      operationId: getCompanionSettings
+      summary: 查看在线问候、免打扰和休息设置
+      description: 设置与当前用户身份关联。首次读取默认启用问候、关闭免打扰且未处于休息状态。
+      responses:
+        '200':
+          description: 当前的陪伴设置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/StorageError'}
+    patch:
+      operationId: updateCompanionSettings
+      summary: 修改陪伴设置或恢复问候
+      description: |
+        部分更新，只修改明确传入的布尔字段。至少提供一项，不接受 null、未知字段或尾随 JSON，请求体上限为 16 KiB。
+        将 resting 设为 false 可结束休息状态。设置变更不会重置同一身份的 24 小时问候间隔。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CompanionSettingsPatch'}
+      responses:
+        '200':
+          description: 更新后的完整设置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionSettings'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /companion/greeting:
+    post:
+      operationId: claimOnlineGreeting
+      summary: 在用户在线时领取一次轻量问候
+      description: |
+        请求不携带内容。由服务端原子领取，同一身份在滚动 24 小时内最多成功领取一次，重复或并发请求不会重复发放。
+        问候关闭、免打扰或休息期间返回 greeting:null，仍会返回最新 settings。跳过时不消耗领取机会。
+        问候根据本地保存的最新可继续学习阶段生成，没有任务时使用通用语句，不调用模型或其他外部服务。
+      responses:
+        '200':
+          description: 当前设置与本次领取的问候，未领取时 greeting 为 null
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GreetingClaim'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/StorageError'}
   /home:
     get:
       operationId: getHome
@@ -134,6 +184,8 @@ paths:
         同键重试复用原阶段和消息 ID，以新答案覆盖失败草稿。已使用的键若改传其他阶段或内容则返回 409。
         delta 表示文本增量，客户端以 done.message 替换草稿。服务端在完成持久化后发送 done。
         知识讲解可通过 sources 返回真实知乎结果。用户表达疲惫时可直接发出 sleepy 状态并回应。
+        成功完成的 sleepy 回答会同时保存 resting=true，后续在线问候暂停。通过 PATCH /companion/settings 将 resting 设为 false 恢复。
+        失败或取消的回答不会写入休息状态。
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -440,6 +492,37 @@ components:
     CompanionState:
       type: string
       enum: [idle, happy, thinking, encouraging, sleepy, curious]
+    CompanionSettings:
+      type: object
+      required: [greetings_enabled, do_not_disturb, resting]
+      properties:
+        greetings_enabled: {type: boolean, default: true, description: 是否允许在线问候。}
+        do_not_disturb: {type: boolean, default: false, description: 免打扰期间暂停问候。}
+        resting: {type: boolean, default: false, description: 用户主动休息时暂停问候，可显式设为 false 恢复。}
+    CompanionSettingsPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        greetings_enabled: {type: boolean}
+        do_not_disturb: {type: boolean}
+        resting: {type: boolean}
+    OnlineGreeting:
+      type: object
+      required: [message, goal_id, step_id]
+      properties:
+        message: {type: string, minLength: 1}
+        goal_id: {type: [string, 'null'], description: 问候关联的当前学习目标，通用问候时为 null。}
+        step_id: {type: [string, 'null'], description: 问候关联的下一学习阶段，通用问候时为 null。}
+    GreetingClaim:
+      type: object
+      required: [settings, greeting]
+      properties:
+        settings: {$ref: '#/components/schemas/CompanionSettings'}
+        greeting:
+          oneOf:
+            - {$ref: '#/components/schemas/OnlineGreeting'}
+            - {type: 'null'}
     Goal:
       type: object
       required: [id, title, status, conversation_id, steps]

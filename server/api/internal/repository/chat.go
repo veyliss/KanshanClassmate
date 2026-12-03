@@ -217,6 +217,11 @@ func FinishReply(ctx context.Context, db *sql.DB, userID string, reply ChatMessa
 			return err
 		}
 	}
+	if reply.Status == "completed" && reply.State == "sleepy" {
+		if err := markCompanionResting(ctx, tx, userID); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 

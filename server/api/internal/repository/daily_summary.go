@@ -130,19 +130,27 @@ func ReadDailySummary(ctx context.Context, db *sql.DB, userID string, date time.
 	}
 	summary.CompletedCount = len(summary.Records)
 
+	summary.NextTask, err = readNextLearningTask(ctx, tx, userID)
+	if err != nil {
+		return summary, err
+	}
+	return summary, tx.Commit()
+}
+
+func readNextLearningTask(ctx context.Context, tx *sql.Tx, userID string) (*DailySummaryTask, error) {
 	var next DailySummaryTask
-	err = tx.QueryRowContext(ctx, `SELECT g.id,g.input,s.id,s.title,s.position,
+	err := tx.QueryRowContext(ctx, `SELECT g.id,g.input,s.id,s.title,s.position,
 		(SELECT COUNT(*) FROM learning_steps all_steps WHERE all_steps.goal_id=g.id)
 		FROM learning_goals g JOIN learning_steps s ON s.goal_id=g.id
 		LEFT JOIN learning_records r ON r.step_id=s.id
 		WHERE g.user_id=? AND g.status='active' AND r.step_id IS NULL
 		ORDER BY g.created_at DESC,g.rowid DESC,s.position LIMIT 1`, userID).
 		Scan(&next.GoalID, &next.GoalTitle, &next.StepID, &next.StepTitle, &next.StepPosition, &next.StepCount)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return summary, err
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	if err == nil {
-		summary.NextTask = &next
+	if err != nil {
+		return nil, err
 	}
-	return summary, tx.Commit()
+	return &next, nil
 }

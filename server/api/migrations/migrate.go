@@ -22,6 +22,9 @@ var knowledgeCardsSchema string
 //go:embed 005_review_tasks.sql
 var reviewTasksSchema string
 
+//go:embed 006_companion_settings.sql
+var companionSettingsSchema string
+
 // Apply installs the schema and its version together in one transaction.
 func Apply(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -34,7 +37,7 @@ func Apply(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	steps := []string{initialSchema, memoryContextSchema, messageStepSchema, knowledgeCardsSchema, reviewTasksSchema}
+	steps := []string{initialSchema, memoryContextSchema, messageStepSchema, knowledgeCardsSchema, reviewTasksSchema, companionSettingsSchema}
 	if version < 0 || version > len(steps) {
 		return fmt.Errorf("unsupported database schema version %d", version)
 	}
