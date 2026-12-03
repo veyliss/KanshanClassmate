@@ -5,30 +5,32 @@ import { MascotMark } from './MascotMark'
 import { Icon, type IconName } from './Icon'
 import type { CompanionState } from './api'
 
-export type View = 'home' | 'roadmap' | 'learn' | 'growth' | 'settings' | 'companion'
+export type View = 'home' | 'roadmap' | 'learn' | 'explore' | 'zhida' | 'growth' | 'settings' | 'companion'
 
 export const navigation: { id: View; name: string; short: string; icon: IconName }[] = [
   { id: 'home', name: '今日学习', short: '今日', icon: 'home' },
   { id: 'roadmap', name: '学习路径', short: '路径', icon: 'route' },
   { id: 'learn', name: '学习空间', short: '学习', icon: 'book' },
+  { id: 'explore', name: '探索', short: '探索', icon: 'compass' },
   { id: 'growth', name: '成长记录', short: '成长', icon: 'growth' },
   { id: 'settings', name: '记忆管理', short: '记忆', icon: 'memory' },
 ]
 
 export function viewFromURL(): View {
   const tab = new URLSearchParams(location.search).get('tab')
-  return tab === 'companion' ? tab : navigation.find(item => item.id === tab)?.id || 'home'
+  return tab === 'companion' || tab === 'zhida' ? tab : navigation.find(item => item.id === tab)?.id || 'home'
 }
 
 type NavProps = { view: View; onSelect: (next: View) => void }
 
 function NavigationLinks({ view, onSelect }: NavProps) {
+  const active = view === 'zhida' ? 'explore' : view
   return <nav aria-label="学习导航">
-      {[navigation.slice(0, 3), navigation.slice(3)].map((group, index) => (
+      {[navigation.slice(0, 4), navigation.slice(4)].map((group, index) => (
         <div className="nav-group" key={group[0].id}>
           <span className="nav-label">{index === 0 ? '学习工作区' : '我的记录'}</span>
           {group.map(item => <button type="button" key={item.id} aria-label={item.name} title={item.name}
-            aria-current={view === item.id ? 'page' : undefined} onClick={() => onSelect(item.id)}>
+            aria-current={active === item.id ? 'page' : undefined} onClick={() => onSelect(item.id)}>
             <Icon name={item.icon} size={19} />
             <span className="nav-name">{item.name}</span><span className="nav-short">{item.short}</span>
           </button>)}

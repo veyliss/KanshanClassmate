@@ -21,6 +21,8 @@ import { Cover, FootprintSummary, Progress, Roadmap } from './StudyOverview'
 import { Icon } from './Icon'
 import { navigation, Sidebar, MobilePartnerButton, PartnerDialog, viewFromURL, type View } from './WorkspaceNavigation'
 import { Growth } from './Growth'
+import { Explore } from './Explore'
+import { Zhida } from './Zhida'
 import { Learn } from './Learn'
 import { LearningConversation } from './LearningConversation'
 import { conversationReadingKey, createConversationReading, type ConversationReadingStore } from './conversationReading'
@@ -69,6 +71,7 @@ export function App() {
   const [historicalLesson, setHistoricalLesson] = useState<HistoricalLesson | null>(null)
   const [reviewID, setReviewID] = useState(() => restoredReviewID(history.state, viewFromURL()))
   const [title, setTitle] = useState(() => readPending()?.title || '')
+  const [offeredTopic, setOfferedTopic] = useState<string | null>(null)
   const [newGoalOpen, setNewGoalOpen] = useState(() => !!readPending())
   const [goalFocus, setGoalFocus] = useState(0)
   const [partnerOpen, setPartnerOpen] = useState(false)
@@ -124,6 +127,7 @@ export function App() {
     setPartnerOpen(false)
     setError('')
     setNotice('')
+    setOfferedTopic(null)
     setPromptRequest(undefined)
     setReviewID(null)
     setState('idle')
@@ -257,6 +261,17 @@ export function App() {
     navigate('home')
     setNewGoalOpen(true)
     setGoalFocus(value => value + 1)
+  }
+
+  function studyTopic(topic: string) {
+    if (creating) return
+    newGoal()
+    if (title.trim() && title.trim() !== topic) {
+      setOfferedTopic(topic)
+    } else {
+      setTitle(topic)
+      setGoalError('')
+    }
   }
 
   const loadHome = useCallback(async ({ preferred, navigation = navigationVersion.current, userID }: {
@@ -633,7 +648,7 @@ export function App() {
   }
 
   const goalForm = <GoalForm title={title} onTitle={value => { setTitle(value); setGoalError('') }} onSubmit={createGoal} creating={creating}
-    inputRef={goalInput} error={goalError} />
+    inputRef={goalInput} error={goalError} offeredTopic={offeredTopic} onDismissTopic={() => setOfferedTopic(null)} />
   const isLearning = view === 'learn' && !loading && !!step
   const learningGoalContext = view === 'learn' && home && goal && (
     <LearningGoalContext goal={goal} goals={home.goals} recentLessons={recentLessons} triggerRef={learningGoalTrigger} onSelect={id => {
@@ -641,7 +656,7 @@ export function App() {
       resumeLesson(id)
     }} />
   )
-  const heading = view === 'companion' ? '陪伴设置' : navigation.find(item => item.id === view)?.name
+  const heading = view === 'zhida' ? '知乎直答' : view === 'companion' ? '陪伴设置' : navigation.find(item => item.id === view)?.name
   const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(today)
 
   return (
@@ -739,6 +754,8 @@ export function App() {
                 <p>先定一个目标，再跟看山一起开始第一阶段。</p>
                 <button className="primary" onClick={newGoal}>创建学习目标<Icon name="arrowRight" size={16} /></button></section>)}
             {view === 'growth' && <Growth home={home} onContinue={continueTo} onCreateGoal={newGoal} onUnauthorized={recoverSession} />}
+            {view === 'explore' && <Explore learningBusy={creating} onLearnTopic={studyTopic} onOpenZhida={() => navigate('zhida')} onUnauthorized={recoverSession} />}
+            {view === 'zhida' && <Zhida onBack={() => navigate('explore')} onUnauthorized={recoverSession} />}
             {view === 'settings' && <Memories onUnauthorized={recoverSession} hasGoals={home.goals.length > 0}
               onOpenLearning={goal ? () => navigate('learn') : newGoal} />}
             {view === 'companion' && <CompanionPreferences settings={companion.settings} loading={companion.loading} saving={companion.saving} error={companion.error}

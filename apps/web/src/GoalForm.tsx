@@ -7,41 +7,61 @@ const suggestions: { title: string; subject: string; icon: IconName }[] = [
   { title: '入门机器学习', subject: '数据科学', icon: 'network' },
 ]
 
-export function GoalForm({ title, onTitle, onSubmit, creating, inputRef, error }: {
+export function GoalForm({ title, onTitle, onSubmit, creating, inputRef, error, offeredTopic, onDismissTopic }: {
   title: string; onTitle: (value: string) => void; onSubmit: (event: FormEvent) => void
   creating: boolean; inputRef: RefObject<HTMLTextAreaElement | null>; error: string
+  offeredTopic: string | null; onDismissTopic: () => void
 }) {
-  const [replacement, setReplacement] = useState<string | null>(null)
+  const [exampleReplacement, setExampleReplacement] = useState<string | null>(null)
+  const replacement = offeredTopic ?? exampleReplacement
   const lastExample = useRef('')
+
+  function clearReplacement() {
+    setExampleReplacement(null)
+    onDismissTopic()
+  }
 
   function fillExample(example: string) {
     lastExample.current = example
-    setReplacement(null)
+    clearReplacement()
     onTitle(example)
     inputRef.current?.focus()
   }
 
   function chooseExample(example: string) {
     if (!title.trim() || title === lastExample.current || title === example) fillExample(example)
-    else setReplacement(example)
+    else {
+      onDismissTopic()
+      setExampleReplacement(example)
+    }
   }
 
   function keepDraft() {
-    setReplacement(null)
+    clearReplacement()
     inputRef.current?.focus()
   }
 
+  const replacementPrompt = replacement && <div className="topic-replacement" key={replacement} role="group" aria-labelledby="goal-replacement-note"
+    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); keepDraft() } }}>
+    <p id="goal-replacement-note">把已写的目标替换为「{replacement}」？</p>
+    <div>
+      <button type="button" autoFocus aria-describedby="goal-replacement-note" onClick={keepDraft}>保留草稿</button>
+      <button type="button" className="primary" onClick={() => fillExample(replacement)}>替换目标</button>
+    </div>
+  </div>
+
   return <div className="goal-entry">
-    <form className="goal-form" onSubmit={event => { setReplacement(null); onSubmit(event) }} aria-busy={creating}>
+    <form className="goal-form" onSubmit={event => { clearReplacement(); onSubmit(event) }} aria-busy={creating}>
       <div className="section-label"><Icon name="pencil" /><h2><label htmlFor="goal">新建学习目标</label></h2></div>
       <p id="goal-hint">看山会把你的目标拆成 3 至 5 个阶段。</p>
+      {offeredTopic && replacementPrompt}
       <div className="goal-editor">
         <textarea ref={inputRef} id="goal" value={title} maxLength={500} rows={3} required
           aria-describedby="goal-hint" disabled={creating}
           placeholder="比如，用自己的笔记做一个问答助手…"
           onChange={event => {
             lastExample.current = ''
-            setReplacement(null)
+            clearReplacement()
             onTitle(event.target.value)
           }} />
         <div className="goal-editor-tools">
@@ -63,14 +83,7 @@ export function GoalForm({ title, onTitle, onSubmit, creating, inputRef, error }
           <Icon name="plus" size={15} />
         </button>)}
       </div>
-      {replacement && <div className="topic-replacement" key={replacement} role="group" aria-labelledby="goal-replacement-note"
-        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); keepDraft() } }}>
-        <p id="goal-replacement-note">把已写的目标替换为「{replacement}」？</p>
-        <div>
-          <button type="button" autoFocus aria-describedby="goal-replacement-note" onClick={keepDraft}>保留草稿</button>
-          <button type="button" className="primary" onClick={() => fillExample(replacement)}>替换目标</button>
-        </div>
-      </div>}
+      {!offeredTopic && replacementPrompt}
     </section>
   </div>
 }
