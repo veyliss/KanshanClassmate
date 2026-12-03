@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -147,8 +148,12 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 			Code int
 		}
 		// Some endpoints carry the precise quota or task error in a non-2xx envelope.
-		_ = decodeJSON(resp.Body, &body)
-		return nil, responseError(resp.StatusCode, body.Code)
+		readErr := decodeJSON(req.Context(), resp.Body, &body)
+		problem := responseError(resp.StatusCode, body.Code)
+		if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+			problem.cause = readErr
+		}
+		return nil, problem
 	}
 	return resp, nil
 }
@@ -193,29 +198,43 @@ func responseError(status, code int) *Error {
 	return result
 }
 
-func decodeJSON(r io.Reader, value any) error {
+func decodeJSON(ctx context.Context, r io.Reader, value any) error {
 	limited := &io.LimitedReader{R: r, N: (4 << 20) + 1}
 	decoder := json.NewDecoder(limited)
 	if err := decoder.Decode(value); err != nil {
-		return invalidResponse()
+		return responseReadError(ctx, err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF || limited.N == 0 {
-		return invalidResponse()
+		return responseReadError(ctx, err)
 	}
 	return nil
+}
+
+func responseReadError(ctx context.Context, err error) error {
+	cause := ctx.Err()
+	if cause == nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			return invalidResponse()
+		}
+		cause = err
+	}
+	return &Error{Code: "unavailable", Message: "知乎接口读取已取消或超时，请按需重试。", cause: cause}
 }
 
 func invalidResponse() *Error {
 	return &Error{Code: "invalid_response", Message: "知乎接口返回的数据不完整或格式无法识别。"}
 }
 
-func decodeEnvelope(r io.Reader, out any) error {
+func decodeEnvelope(ctx context.Context, r io.Reader, out any) error {
 	var envelope struct {
 		Code *int
 		Data json.RawMessage
 	}
-	if err := decodeJSON(r, &envelope); err != nil || envelope.Code == nil {
+	if err := decodeJSON(ctx, r, &envelope); err != nil {
+		return err
+	}
+	if envelope.Code == nil {
 		return invalidResponse()
 	}
 	if *envelope.Code != 0 {
@@ -257,5 +276,5 @@ func (c *Client) envelopeKey(ctx context.Context, method, path string, query url
 		return err
 	}
 	defer resp.Body.Close()
-	return decodeEnvelope(resp.Body, out)
+	return decodeEnvelope(ctx, resp.Body, out)
 }

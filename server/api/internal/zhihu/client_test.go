@@ -67,29 +67,34 @@ func TestMissingCredentialAndCancellation(t *testing.T) {
 }
 
 func TestUploadSizeMismatchFailsWithoutRetry(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if _, err := io.ReadAll(r.Body); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		io.WriteString(w, `{"Code":0,"Data":{"file_id":"file_test"}}`)
-	}))
-	defer server.Close()
-	client, _ := New(Config{BaseURL: server.URL, AccessSecret: "test-credential", UploadTimeout: 2 * time.Second})
 	for _, test := range []struct {
+		name    string
 		content string
 		size    int64
-	}{{"abcdef", 3}, {"abc", 6}} {
-		before := requests.Load()
-		_, err := client.UploadPDF(t.Context(), "test.pdf", strings.NewReader(test.content), test.size)
-		var apiError *Error
-		if !errors.As(err, &apiError) || apiError.Code != "invalid_request" {
-			t.Fatalf("incorrect size was accepted: %v", err)
-		}
-		if requests.Load()-before > 1 {
-			t.Fatal("upload was retried")
-		}
+	}{{"reader larger than declared", "abcdef", 3}, {"reader shorter than declared", "abc", 6}} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if _, err := io.ReadAll(r.Body); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				io.WriteString(w, `{"Code":0,"Data":{"file_id":"file_test"}}`)
+			}))
+			defer server.Close()
+			client, _ := New(Config{BaseURL: server.URL, AccessSecret: "test-credential", UploadTimeout: 2 * time.Second})
+			_, err := client.UploadPDF(t.Context(), "test.pdf", strings.NewReader(test.content), test.size)
+			// A failed upload can return before its server handler runs. Drain that
+			// handler before counting this case's attempts.
+			server.Close()
+			var apiError *Error
+			if !errors.As(err, &apiError) || apiError.Code != "invalid_request" {
+				t.Fatalf("incorrect size was accepted: %v", err)
+			}
+			if requests.Load() > 1 {
+				t.Fatal("upload was retried")
+			}
+		})
 	}
 }

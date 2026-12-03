@@ -99,7 +99,7 @@ func (c *Client) Chat(ctx context.Context, input ChatRequest) (*ChatResponse, er
 	}
 	defer resp.Body.Close()
 	var result ChatResponse
-	if err = decodeJSON(resp.Body, &result); err != nil {
+	if err = decodeJSON(ctx, resp.Body, &result); err != nil {
 		return nil, err
 	}
 	if len(result.Choices) == 0 || result.ID == "" {

@@ -88,5 +88,5 @@ func (c *Client) upload(ctx context.Context, path, partName, filename string, re
 		return err
 	}
 	defer resp.Body.Close()
-	return decodeEnvelope(resp.Body, out)
+	return decodeEnvelope(ctx, resp.Body, out)
 }

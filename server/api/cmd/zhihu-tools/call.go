@@ -177,14 +177,25 @@ func callTool(ctx context.Context, client *zhihu.Client, name, input, file strin
 }
 
 func openUpload(path string) (*os.File, int64, error) {
-	file, err := os.Open(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, 0, errors.New("无法打开指定的上传文件。")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, errors.New("上传路径应为可读取的普通文件。")
+	}
+	return openUploadAfterStat(path, info)
+}
+
+func openUploadAfterStat(path string, expected os.FileInfo) (*os.File, int64, error) {
+	file, err := openUploadDescriptor(path)
 	if err != nil {
 		return nil, 0, errors.New("无法打开指定的上传文件。")
 	}
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(expected, info) {
 		file.Close()
-		return nil, 0, errors.New("上传路径应为可读取的普通文件。")
+		return nil, 0, errors.New("上传路径应为稳定可读取的普通文件，请重新选择文件。")
 	}
 	return file, info.Size(), nil
 }

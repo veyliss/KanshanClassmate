@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -18,11 +19,47 @@ func containsAny(text string, terms ...string) bool {
 	return false
 }
 
-func wantsRest(input string) bool {
-	if containsAny(input, "不想休息", "不用休息", "先不休息") {
-		return false
+var quotedRestText = regexp.MustCompile("(?s)“[^”]*”|「[^」]*」|『[^』]*』|\"[^\"]*\"|'[^']*'|`[^`]*`")
+var restConjunctions = strings.NewReplacer("但是", "，", "不过", "，", "可是", "，", "但", "，")
+
+func startsWithAny(text string, prefixes ...string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
 	}
-	return containsAny(input, "今天有点累", "我有点累", "我累了", "今天累了", "今天太累", "我好累", "我困了", "想休息", "先休息", "今天先到这里", "今天先学到这里", "先不学了")
+	return false
+}
+
+func wantsRest(input string) bool {
+	// Ignore quoted examples and look for direct requests at the start of each clause.
+	text := restConjunctions.Replace(quotedRestText.ReplaceAllString(input, ""))
+	clauses := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("，,。.!！?？；;\n", r) })
+	var rest, explicit, tired bool
+	for _, clause := range clauses {
+		clause = strings.TrimSpace(clause)
+		tired = tired || startsWithAny(clause, "今天有点累", "我有点累", "我累了", "今天累了", "今天太累", "我好累", "我困了")
+		clause = strings.TrimPrefix(clause, "请")
+		clause = strings.TrimPrefix(clause, "我")
+		for _, prefix := range []string{"今天", "现在", "还是", "也", "还"} {
+			clause = strings.TrimPrefix(clause, prefix)
+		}
+		switch {
+		case startsWithAny(clause, "不", "别", "先不", "先别") && containsAny(clause, "休息", "歇"):
+			rest, explicit = false, true
+		case startsWithAny(clause, "继续", "接着学", "接着讲", "想继续", "要继续", "能继续", "想学", "要学", "想接着学",
+			"再讲", "再解释", "讲解", "解释", "带我学", "帮我讲"):
+			rest, explicit = false, true
+		case clause == "休息", startsWithAny(clause, "想休息", "想先休息", "要休息", "先休息", "休息一下", "休息一会",
+			"想歇", "先歇", "歇一会", "歇会", "先到这里", "先学到这里", "就学到这里", "先不学了", "暂停学习", "先停一下"):
+			rest, explicit = true, true
+		}
+	}
+	// The last direct choice wins; fatigue alone keeps the existing gentle break response.
+	if explicit {
+		return rest
+	}
+	return tired
 }
 
 func trouble(input string) bool {

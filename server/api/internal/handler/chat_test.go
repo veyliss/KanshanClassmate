@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -247,14 +248,103 @@ func TestDeletingPreferenceWhileReplyInFlightDoesNotReviveIt(t *testing.T) {
 }
 
 func TestRestRequiresAffirmativeRequest(t *testing.T) {
-	for _, input := range []string{"我不想休息，请继续讲", "不用休息", "先不休息，继续学习"} {
-		if wantsRest(input) {
-			t.Fatalf("negative rest request triggered a break: %q", input)
-		}
+	for _, test := range []struct {
+		name, input string
+		rest        bool
+	}{
+		{"tired but continuing", "我累了，但我还想继续学习，请继续解释 Channel", false},
+		{"continuing without punctuation", "我累了但我还想继续学习", false},
+		{"tired with teaching request", "今天有点累，请解释 Channel 的同步机制", false},
+		{"still wants to learn", "我有点累，不过我还想学 Go", false},
+		{"negative rest request", "我不想休息，请继续讲", false},
+		{"no need to rest", "不用休息", false},
+		{"not yet", "先不休息，继续学习", false},
+		{"tired but not resting", "我累了，也不想休息", false},
+		{"does not need a break", "我累了，不需要休息", false},
+		{"declines a suggested break", "我有点累，但别让我休息", false},
+		{"quoted example", "“我累了，想休息”这句话用英语怎么说？", false},
+		{"reported quote", "同学说「我累了，想休息」，该怎么回答？", false},
+		{"reported speech", "老师说他想休息，我想知道 Channel 为什么会阻塞", false},
+		{"quoted refusal is not current intent", "例句是\"不想休息，继续学习\"。我想休息一下", true},
+		{"tired on its own", "我累了", true},
+		{"sleepy on its own", "我困了", true},
+		{"direct rest", "我想休息一下", true},
+		{"casual break", "先歇一会儿吧", true},
+		{"stop for today", "我累了，今天先到这里", true},
+		{"resume tomorrow", "我想休息一下，明天继续学习", true},
+		{"resume next time", "今天先学到这里，下次继续讲 Channel", true},
+		{"changes mind to rest", "我还想继续学，但我现在想休息一下", true},
+		{"changes mind to continue", "我刚才想休息，不过现在继续讲吧", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := wantsRest(test.input); got != test.rest {
+				t.Fatalf("wantsRest(%q) = %v, want %v", test.input, got, test.rest)
+			}
+		})
 	}
-	for _, input := range []string{"我想休息一下", "我累了，今天先到这里"} {
-		if !wantsRest(input) {
-			t.Fatalf("explicit rest request was missed: %q", input)
-		}
+}
+
+func TestRestIntentRoutesTeachingAndPreservesProgress(t *testing.T) {
+	for _, test := range []struct {
+		name, input string
+		rest        bool
+	}{
+		{"explicit continuation", "我累了，但我还想继续学习，请继续解释 Channel", false},
+		{"continuation without punctuation", "我累了但我还想继续学习", false},
+		{"teaching request", "今天有点累，请解释 Channel 的同步机制", false},
+		{"negated rest", "我累了，不过先不休息，请继续讲解 Channel", false},
+		{"no break needed", "我累了，不需要休息", false},
+		{"reported example", "同学说「我累了，想休息」，该怎么回答？", false},
+		{"plain reported speech", "老师说他想休息，请解释 Channel 是什么", false},
+		{"tired companion response", "我累了", true},
+		{"explicit rest", "我想休息一下", true},
+		{"casual rest", "先歇一会儿吧", true},
+		{"rest before tomorrow", "今天先学到这里，明天继续学习", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newLessonFixture(t)
+			ctx := t.Context()
+			_, err := f.db.ExecContext(ctx, `INSERT INTO learning_steps(id,goal_id,position,title,description)
+				VALUES('s2','goal',2,'Select','练习 Select'),('s3','goal',3,'实践','完成练习')`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = repository.CompleteStep(ctx, f.db, "owner", "goal", "s3"); err != nil {
+				t.Fatal(err)
+			}
+			before, err := repository.ReadHome(ctx, f.db, "owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			response := f.post(t, "owner", "intent", test.input)
+			if response.Code != 200 || !strings.Contains(response.Body.String(), "event: done") || strings.Contains(response.Body.String(), "event: error") {
+				t.Fatalf("reply: %d %s", response.Code, response.Body.String())
+			}
+			history, err := repository.ChatHistory(ctx, f.db, "owner", "chat")
+			if err != nil || len(history) != 2 {
+				t.Fatalf("history: %+v %v", history, err)
+			}
+			if history[0].Content != test.input || history[0].StepID != "s1" || history[1].StepID != "s1" || history[1].Status != "completed" {
+				t.Fatalf("saved turn: %+v", history)
+			}
+			if test.rest {
+				if f.teacher.calls != 0 || f.teacher.searches != 0 || history[1].State != "sleepy" || !strings.Contains(history[1].Content, "今天就学到这里吧") || len(history[1].Sources) != 0 {
+					t.Fatalf("rest did not bypass upstreams: calls=%d searches=%d reply=%+v", f.teacher.calls, f.teacher.searches, history[1])
+				}
+			} else {
+				if f.teacher.calls != 1 || f.teacher.searches != 1 || history[1].State == "sleepy" || len(history[1].Sources) != 1 {
+					t.Fatalf("teaching was skipped: calls=%d searches=%d reply=%+v", f.teacher.calls, f.teacher.searches, history[1])
+				}
+				if f.teacher.lastSearch != "Channel "+test.input || f.teacher.lastPrompt[len(f.teacher.lastPrompt)-1].Content != test.input {
+					t.Fatalf("changed teaching request: search=%q prompt=%+v", f.teacher.lastSearch, f.teacher.lastPrompt)
+				}
+			}
+
+			after, err := repository.ReadHome(ctx, f.db, "owner")
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatalf("intent changed learning progress: before=%+v after=%+v error=%v", before, after, err)
+			}
+		})
 	}
 }
