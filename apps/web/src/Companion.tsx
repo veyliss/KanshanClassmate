@@ -10,7 +10,10 @@ import sleepyStill from '../../../assets/liu-kanshan/animations/sleeping-still.p
 import greetingWave from '../../../assets/liu-kanshan/animations/greeting-wave.gif'
 import lookAround from '../../../assets/liu-kanshan/animations/look-around.gif'
 import wakeUp from '../../../assets/liu-kanshan/animations/wake-up.gif'
+import headPat from '../../../assets/liu-kanshan/animations/head-pat.gif'
+import highFive from '../../../assets/liu-kanshan/animations/high-five.gif'
 import type { CompanionState } from './api'
+import type { PetOutfit } from './PetWardrobe'
 import './companion-motion.css'
 
 const images = { idle, thinking, encouraging, sleepy, happy, curious }
@@ -18,6 +21,8 @@ const gestureClips = {
   wave: { src: greetingWave, duration: 2440 },
   peek: { src: lookAround, duration: 1050 },
   wake: { src: wakeUp, duration: 900 },
+  pat: { src: headPat, duration: 1060 },
+  highFive: { src: highFive, duration: 1630 },
 }
 const gestureBlobs = new Map<string, Promise<Blob>>()
 
@@ -46,16 +51,18 @@ function subscribeToMotion(change: () => void) {
   return () => query.removeEventListener('change', change)
 }
 const prefersStill = () => window.matchMedia(reducedMotionQuery).matches
+export const useReducedMotion = () => useSyncExternalStore(subscribeToMotion, prefersStill, () => true)
 
 type Poses = { current: string; previous?: string }
 
-export function CompanionImage({ state, gesture, onGestureEnd, onReturnToIdle }: {
+export function CompanionImage({ state, outfit, gesture, onGestureEnd, onReturnToIdle }: {
   state: CompanionState
+  outfit?: PetOutfit
   gesture?: GesturePlayback
   onGestureEnd?: (gesture: GesturePlayback) => void
   onReturnToIdle?: (state: CompanionState) => void
 }) {
-  const reduced = useSyncExternalStore(subscribeToMotion, prefersStill, () => true)
+  const reduced = useReducedMotion()
   const still = state === 'sleepy' ? sleepyStill : idleStill
   const [poses, setPoses] = useState<Poses>({ current: still })
   const clip = gesture && gesture.kind !== 'hop' ? gestureClips[gesture.kind] : undefined
@@ -120,7 +127,8 @@ export function CompanionImage({ state, gesture, onGestureEnd, onReturnToIdle }:
 
   const hopping = !reduced && gesture?.kind === 'hop'
   const frames = reduced || hopping ? [still] : poses.previous ? [poses.previous, poses.current] : [poses.current]
-  return <span key={hopping ? gesture.id : undefined} className="companion-motion" data-hopping={hopping || undefined} onAnimationEnd={event => {
+  return <span key={hopping ? gesture.id : undefined} className="companion-motion" data-hopping={hopping || undefined}
+    data-pose={state} data-gesture={gesture?.kind} onAnimationEnd={event => {
     if (hopping && event.target === event.currentTarget) onGestureEnd?.(gesture)
   }}>
     {frames.map((src, index) => {
@@ -130,6 +138,7 @@ export function CompanionImage({ state, gesture, onGestureEnd, onReturnToIdle }:
         <img src={src} alt={outgoing ? '' : '刘看山'} width="320" height="320" draggable={false} />
       </picture>
     })}
+    {outfit && outfit !== 'none' && <span className="pet-accessory" data-outfit={outfit} aria-hidden="true" />}
   </span>
 }
 

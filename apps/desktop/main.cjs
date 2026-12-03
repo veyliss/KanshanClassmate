@@ -1,5 +1,6 @@
 const path = require('node:path')
 const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron')
+const { leg, walkAlongEdge, walkPosition } = require('./pet-walk.cjs')
 
 function workspaceOrigin() {
   const url = new URL(process.env.DESKTOP_WEB_URL || 'http://127.0.0.1:5173')
@@ -16,6 +17,7 @@ let petPanel
 let petLayout
 let panelRevision = 0
 let petMoveTimer
+let petWalk
 let workspace
 let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
@@ -176,6 +178,63 @@ function destroyPetPanel() {
   if (window && !window.isDestroyed()) window.destroy()
 }
 
+function finishPetWalk(notify = true) {
+  if (!petWalk) return
+  const { start, timer, window } = petWalk
+  clearInterval(timer)
+  if (!window.isDestroyed()) window.setPosition(start.x, start.y)
+  petWalk = undefined
+  if (notify && !window.isDestroyed()) {
+    arrangePet(false)
+    window.webContents.send('pet:walking', 'stopped')
+  }
+}
+
+function startPetWalk() {
+  if (petWalk) return
+  arrangePet(false)
+  const start = pet.getBounds()
+  const figure = { ...petLayout.figure, x: start.x + petLayout.figure.x, y: start.y + petLayout.figure.y }
+  const display = screen.getDisplayMatching(figure)
+  const walk = {
+    window: pet, start, displayID: display.id, legs: walkAlongEdge(start, display.workArea), startedAt: performance.now(),
+    returning: false, phase: 'walking',
+  }
+  petWalk = walk
+  pet.webContents.send('pet:walking', walk.phase)
+  walk.timer = setInterval(() => {
+    const position = walkPosition(walk.legs, performance.now() - walk.startedAt)
+    if (position.done) {
+      finishPetWalk()
+      return
+    }
+    walk.window.setPosition(position.x, position.y)
+    const phase = position.looking ? 'looking' : 'walking'
+    if (walk.phase !== phase) {
+      walk.phase = phase
+      walk.window.webContents.send('pet:walking', phase)
+    }
+  }, 32)
+}
+
+function returnFromWalk() {
+  if (!petWalk || petWalk.returning) return
+  petWalk.returning = true
+  petWalk.legs = [leg(pet.getBounds(), petWalk.start)]
+  petWalk.startedAt = performance.now()
+}
+
+function finishWalkAfterDisplayChange(display) {
+  if (petWalk?.displayID !== display.id) return
+  const { start, window } = petWalk
+  if (!window.isDestroyed()) {
+    const area = screen.getDisplayMatching(window.getBounds()).workArea
+    start.x = clamp(start.x, area.x, Math.max(area.x, area.x + area.width - start.width))
+    start.y = clamp(start.y, area.y, Math.max(area.y, area.y + area.height - start.height))
+  }
+  finishPetWalk()
+}
+
 function openPet() {
   if (pet && !pet.isDestroyed()) { pet.show(); return }
   const area = screen.getPrimaryDisplay().workArea
@@ -192,15 +251,20 @@ function openPet() {
   })
   pet.webContents.on('did-create-window', registerPetPanel)
   pet.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
-    if (isMainFrame && !isSameDocument) destroyPetPanel()
+    if (isMainFrame && !isSameDocument) {
+      finishPetWalk(false)
+      destroyPetPanel()
+    }
   })
   pet.on('move', () => {
+    if (petWalk) return
     clearTimeout(petMoveTimer)
     // Let the native drag finish before repositioning the bubble or panel.
     petMoveTimer = setTimeout(() => arrangePet(petLayout.expanded), 180)
   })
   pet.on('closed', () => {
     clearTimeout(petMoveTimer)
+    finishPetWalk(false)
     pet = undefined
     destroyPetPanel()
   })
@@ -241,7 +305,18 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   ipcMain.on('pet:expand', (event, expanded) => {
-    if (fromWindow(event, pet) && typeof expanded === 'boolean') arrangePet(expanded)
+    if (!fromWindow(event, pet) || typeof expanded !== 'boolean') return
+    if (petWalk) {
+      if (expanded) returnFromWalk()
+      return
+    }
+    arrangePet(expanded)
+  })
+  ipcMain.on('pet:start-walk', event => { if (fromWindow(event, pet)) startPetWalk() })
+  ipcMain.on('pet:return-from-walk', (event, immediately) => {
+    if (!fromWindow(event, pet)) return
+    if (immediately === true) finishPetWalk()
+    else returnFromWalk()
   })
   ipcMain.on('pet:show-panel', (event, revision) => {
     if (fromWindow(event, pet) && petPanel && petLayout.expanded && petLayout.panelRevision === revision && !petPanel.isVisible()) {
@@ -257,6 +332,10 @@ app.whenReady().then(() => {
   })
   ipcMain.on('pet:request-companion-state', event => {
     if (fromWindow(event, pet)) event.sender.send('pet:companion-state', companionState)
+  })
+  screen.on('display-removed', (_event, display) => finishWalkAfterDisplayChange(display))
+  screen.on('display-metrics-changed', (_event, display, changes) => {
+    if (changes.includes('bounds') || changes.includes('workArea')) finishWalkAfterDisplayChange(display)
   })
   openPet()
   app.on('activate', openPet)

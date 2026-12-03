@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { PointerEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { api, ensureSession, errorMessage, getSessionRevision, restoreSession, subscribeSessionReset } from './api'
+import { errorMessage, getSessionRevision, readSessionResource, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
-import { CompanionImage, companionCaptions, reducedMotionQuery, type CompanionGesture, type GesturePlayback } from './Companion'
+import { CompanionImage, companionCaptions, useReducedMotion, type CompanionGesture, type GesturePlayback } from './Companion'
 import { Icon } from './Icon'
+import { PetFocus, clockText, usePetFocus } from './PetFocus'
+import { PetQuickReview } from './PetQuickReview'
+import { isOutfitUnlocked, PetWardrobe, readPetOutfit, savePetOutfit, type PetOutfit } from './PetWardrobe'
 import { companionDisplayState, useCompanion } from './useCompanion'
 import './pet.css'
 
@@ -21,9 +24,11 @@ type PetLayout = {
 }
 type PanelHost = { popup: Window; body: HTMLElement; stylesReady: Promise<void[]> }
 type PetGesture = GesturePlayback & { automatic: boolean }
+type PanelView = 'study' | 'play' | 'focus' | 'wardrobe' | 'review'
+type WalkPhase = 'stopped' | 'walking' | 'looking'
 
 const interactions = ['wave', 'peek', 'hop'] as const
-const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', wake: '醒来啦。' }
+const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', wake: '醒来啦。', pat: '被摸摸头啦。', highFive: '击掌！' }
 const idleDelayMin = 30_000
 const idleDelayMax = 60_000
 
@@ -32,6 +37,9 @@ declare global {
     kanshanDesktop?: {
       expandPet(expanded: boolean): void
       showPetPanel?(revision: number): void
+      startPetWalk?(): void
+      returnFromWalk?(immediately?: boolean): void
+      onPetWalkingChanged?(callback: (phase: WalkPhase) => void): () => void
       onPetLayoutChanged?(callback: (layout: PetLayout) => void): () => void
       openWorkspace(): void
       openQuestion(): void
@@ -63,36 +71,29 @@ function openPanelHost(): PanelHost | null {
   return { popup, body: target.body, stylesReady }
 }
 
-async function loadHome() {
-  await ensureSession()
-  let session = getSessionRevision()
-  let home: Home
-  try {
-    home = await api<Home>('/home')
-  } catch (error) {
-    await restoreSession(error)
-    session = getSessionRevision()
-    home = await api<Home>('/home')
-  }
-  return { home, session }
-}
-
 export function DesktopPet() {
   const [webExpanded, setWebExpanded] = useState(false)
   const [layout, setLayout] = useState<PetLayout | null>(null)
   const [panelHost, setPanelHost] = useState<PanelHost | null>(null)
+  const [panelView, setPanelView] = useState<PanelView>('study')
+  const [walkPhase, setWalkPhase] = useState<WalkPhase>('stopped')
+  const walking = walkPhase !== 'stopped'
   const [state, setState] = useState<CompanionState>('idle')
   const [gesture, setGesture] = useState<PetGesture>()
   const [home, setHome] = useState<Home | null>(null)
+  const [wardrobe, setWardrobe] = useState<{ userID: string; session: number; outfit: PetOutfit } | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const toggleButton = useRef<HTMLButtonElement>(null)
   const retryButton = useRef<HTMLButtonElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
+  const homeRequest = useRef<AbortController | null>(null)
   const nextInteraction = useRef(0)
   const nextPlaybackID = useRef(0)
   const wasResting = useRef(false)
+  const patTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const headHovered = useRef(false)
   const desktop = window.kanshanDesktop
   const hasNativeLayout = Boolean(desktop?.onPetLayoutChanged)
   const expanded = layout?.expanded ?? webExpanded
@@ -101,9 +102,15 @@ export function DesktopPet() {
   const { settings, greeting } = companion
   const displayState = companionDisplayState(state, settings)
   const resting = settings?.resting
-  const canAutoplay = displayState === 'idle' && settings?.resting === false && !settings.do_not_disturb && !companion.saving
+  const focus = usePetFocus(displayState === 'sleepy')
+  const focusRunning = focus.phase === 'running'
+  const previousFocus = useRef(focus.phase)
+  const reducedMotion = useReducedMotion()
+  const canInteract = settings?.resting === false && displayState !== 'thinking' && !companion.saving && !focusRunning && !walking
+  const canAutoplay = displayState === 'idle' && canInteract && !settings.do_not_disturb
+  const walkingGesture = walkPhase === 'looking' && gesture?.kind === 'peek'
   const gestureBlocked = displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ||
-    (gesture?.automatic && !canAutoplay)
+    (gesture?.kind !== 'wake' && ((walking && !walkingGesture) || focusRunning)) || (gesture?.automatic && !canAutoplay)
   const activeGesture = gestureBlocked ? undefined : gesture
   const playGesture = useCallback((kind: CompanionGesture, automatic = false) => {
     setGesture({ kind, automatic, id: nextPlaybackID.current++ })
@@ -130,40 +137,61 @@ export function DesktopPet() {
   }, [resting, playGesture])
 
   useEffect(() => {
-    if (!canAutoplay || expanded || gesture) return
-    const reducedMotion = window.matchMedia(reducedMotionQuery)
+    if (previousFocus.current === 'running' && focus.phase === 'done' && canAutoplay) playGesture('wave', true)
+    previousFocus.current = focus.phase
+  }, [focus.phase, canAutoplay, playGesture])
+
+  useEffect(() => {
+    if (walking && (displayState === 'sleepy' || displayState === 'thinking' || reducedMotion)) {
+      desktop?.returnFromWalk?.(displayState === 'sleepy' || reducedMotion)
+    }
+  }, [desktop, displayState, reducedMotion, walking])
+
+  useEffect(() => {
+    if (walkPhase === 'looking') playGesture('peek')
+  }, [playGesture, walkPhase])
+
+  useEffect(() => {
+    if (!canAutoplay || expanded || gesture || reducedMotion) return
     let timer: ReturnType<typeof setTimeout> | undefined
 
     function schedule() {
       clearTimeout(timer)
-      if (document.hidden || reducedMotion.matches) return
+      if (document.hidden) return
       const delay = idleDelayMin + Math.random() * (idleDelayMax - idleDelayMin)
       timer = setTimeout(() => {
-        if (!document.hidden && !reducedMotion.matches) playInteraction(true)
+        if (!document.hidden) playInteraction(true)
       }, delay)
     }
 
     schedule()
     document.addEventListener('visibilitychange', schedule)
-    reducedMotion.addEventListener('change', schedule)
     return () => {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', schedule)
-      reducedMotion.removeEventListener('change', schedule)
     }
-  }, [canAutoplay, expanded, gesture, playInteraction])
+  }, [canAutoplay, expanded, gesture, playInteraction, reducedMotion])
+
+  const canPat = canAutoplay && !gesture && !expanded && !reducedMotion
+  useEffect(() => () => clearTimeout(patTimer.current), [canPat])
 
   useLayoutEffect(() => {
     document.documentElement.classList.add('pet-window')
     const unsubscribeLayout = desktop?.onPetLayoutChanged?.(setLayout)
     const unsubscribe = desktop?.onCompanionStateChanged?.(setState)
-    const unsubscribeSession = subscribeSessionReset(() => setHome(null))
+    const unsubscribeWalk = desktop?.onPetWalkingChanged?.(setWalkPhase)
+    const unsubscribeSession = subscribeSessionReset(() => {
+      setHome(null)
+      setWardrobe(null)
+      if (!homeRequest.current) setRetry(previous => previous + 1)
+    })
     // The native window keeps its size when its renderer reloads.
     desktop?.expandPet(false)
     return () => {
       document.documentElement.classList.remove('pet-window')
       unsubscribeLayout?.()
       unsubscribe?.()
+      unsubscribeWalk?.()
       unsubscribeSession()
     }
   }, [desktop])
@@ -205,32 +233,49 @@ export function DesktopPet() {
     }
   }, [desktop, panelHost, panelRevision])
 
+  const needsHome = expanded || !home
   useEffect(() => {
-    if (!expanded) return
-    let revision = 0
-    function refresh() {
-      const request = ++revision
+    if (!needsHome) return
+    async function refresh() {
+      homeRequest.current?.abort()
+      const request = new AbortController()
+      homeRequest.current = request
       setRefreshing(true)
-      void loadHome().then(({ home, session }) => {
-        if (request !== revision || session !== getSessionRevision()) return
+      try {
+        const { data: home, session, userID } = await readSessionResource<Home>('/home', request.signal)
+        if (request.signal.aborted) return
+        if (session !== getSessionRevision()) {
+          setRetry(previous => previous + 1)
+          return
+        }
         if (retryButton.current && retryButton.current.ownerDocument.activeElement === retryButton.current) {
           openButton.current?.focus({ preventScroll: true })
         }
         setHome(home)
+        setWardrobe(current => current?.session === session && current.userID === userID
+          ? current : { userID, session, outfit: readPetOutfit(userID) })
         setError('')
-      }).catch(cause => {
-        if (request === revision) setError(errorMessage(cause))
-      }).finally(() => {
-        if (request === revision) setRefreshing(false)
-      })
+      } catch (cause) {
+        if (!request.signal.aborted) setError(errorMessage(cause))
+      } finally {
+        if (homeRequest.current === request) {
+          homeRequest.current = null
+          setRefreshing(false)
+        }
+      }
     }
-    refresh()
-    window.addEventListener('focus', refresh)
+    void refresh()
+    if (expanded) {
+      window.addEventListener('focus', refresh)
+      panelHost?.popup.addEventListener('focus', refresh)
+    }
     return () => {
-      revision++
+      homeRequest.current?.abort()
+      homeRequest.current = null
       window.removeEventListener('focus', refresh)
+      panelHost?.popup.removeEventListener('focus', refresh)
     }
-  }, [expanded, retry])
+  }, [expanded, needsHome, panelHost, retry])
 
   function setPanelOpen(next: boolean) {
     if (next && desktop?.showPetPanel && (!panelHost || panelHost.popup.closed)) {
@@ -239,6 +284,45 @@ export function DesktopPet() {
     desktop?.expandPet(next)
     if (!hasNativeLayout) setWebExpanded(next)
   }
+
+  function leaveHead() {
+    clearTimeout(patTimer.current)
+    headHovered.current = false
+  }
+
+  function trackHead(event: PointerEvent<HTMLButtonElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const x = (event.clientX - bounds.left) / bounds.width
+    const y = (event.clientY - bounds.top) / bounds.height
+    if (event.pointerType !== 'mouse' || x < 0.31 || x > 0.8 || y < 0.13 || y > 0.5) {
+      leaveHead()
+      return
+    }
+    if (!canPat || headHovered.current) return
+    headHovered.current = true
+    patTimer.current = setTimeout(() => playGesture('pat', true), 650)
+  }
+
+  function togglePanel() {
+    leaveHead()
+    if (walking) { desktop?.returnFromWalk?.(); return }
+    if (!expanded) setPanelView(displayState === 'sleepy' || focus.phase === 'ready' ? 'study' : 'focus')
+    setPanelOpen(!expanded)
+  }
+
+  function startWalk() {
+    if (!canInteract || reducedMotion) return
+    leaveHead()
+    setGesture(undefined)
+    desktop?.startPetWalk?.()
+  }
+
+  function equipOutfit(outfit: PetOutfit) {
+    if (!wardrobe || wardrobe.session !== getSessionRevision() || !isOutfitUnlocked(outfit, home?.total_xp ?? null)) return
+    savePetOutfit(wardrobe.userID, outfit)
+    setWardrobe({ ...wardrobe, outfit })
+  }
+
   function open(question: boolean) {
     if (!desktop) { window.location.assign(question ? '/?tab=learn' : '/'); return }
     if (question) desktop.openQuestion()
@@ -258,7 +342,13 @@ export function DesktopPet() {
   const step = goal?.steps.find(item => item.id === home?.current_step_id)
   const title = error ? '学习进度暂不可用' : goal?.title || (home ? '还没有学习目标' : '正在读取学习进度…')
   const description = error || (goal ? step?.title || '所有阶段已完成' : '打开学习空间，开始今天的学习。')
-  const caption = greeting ? (greeting.goal_id ? '回来啦，接着学吧。' : '欢迎回来。') : companionCaptions[displayState]
+  const focusCaption = displayState === 'sleepy' || focus.phase === 'ready' ? undefined
+    : focus.phase === 'done' ? '专注完成' : `${focusRunning ? '专注中' : '专注暂停'} ${clockText(focus.remaining)}`
+  const caption = displayState === 'sleepy' ? companionCaptions.sleepy : walking ? '散步中 · 点我返回'
+    : focusCaption || (greeting ? (greeting.goal_id ? '回来啦，接着学吧。' : '欢迎回来。') : companionCaptions[displayState])
+  const pose = displayState === 'sleepy' ? 'sleepy' : walking ? (walkPhase === 'looking' ? 'idle' : 'curious')
+    : focusRunning && resting === false && displayState === 'idle' ? 'thinking' : displayState
+  const outfit = wardrobe && isOutfitUnlocked(wardrobe.outfit, home?.total_xp ?? null) ? wardrobe.outfit : 'none'
   const figure = layout?.figure
   const callout = layout?.callout
   const figureStyle = layout && figure ? {
@@ -270,7 +360,7 @@ export function DesktopPet() {
   } : undefined
 
   return (
-    <main className="desk-pet" data-state={displayState} data-placement={layout?.placement ?? 'above'}
+    <main className="desk-pet" data-state={displayState} data-walking={walking || undefined} data-placement={layout?.placement ?? 'above'}
       data-native-layout={hasNativeLayout || undefined} data-layout-pending={hasNativeLayout && !layout ? true : undefined}
       onKeyDown={event => {
         if (expanded && event.key === 'Escape') {
@@ -281,15 +371,35 @@ export function DesktopPet() {
       }}>
       <div className="pet-figure" style={figureStyle}>
         <button type="button" className="pet-toggle" ref={toggleButton}
-          aria-label={expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
-          aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={() => setPanelOpen(!expanded)}>
-          <CompanionImage state={displayState} gesture={activeGesture} onGestureEnd={finishGesture} onReturnToIdle={returnToIdle} />
+          aria-label={walking ? '结束散步并返回' : expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
+          aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={togglePanel}
+          onPointerMove={trackHead} onPointerLeave={leaveHead} onPointerDown={leaveHead}
+          onContextMenu={event => {
+            event.preventDefault()
+            leaveHead()
+            if (walking) return
+            setPanelView('play')
+            if (!expanded) setPanelOpen(true)
+          }}>
+          <CompanionImage state={pose} outfit={outfit} gesture={activeGesture} onGestureEnd={finishGesture} onReturnToIdle={returnToIdle} />
         </button>
         {desktop && <div className="pet-grip" title="拖动这里移动桌宠" aria-hidden="true" />}
       </div>
       <div className="pet-callout" style={callout ? { left: callout.x, top: callout.y, width: callout.width, height: callout.height } : undefined}>
         {expanded ? renderPanel(
-          <section className="pet-panel" id="pet-panel" aria-label="学习快捷面板">
+          <section className="pet-panel" id="pet-panel" aria-label="桌宠快捷面板">
+            <header className="pet-panel-header">
+              {panelView === 'study' || panelView === 'play' ? (
+                <nav className="pet-panel-nav" aria-label="快捷面板">
+                  <button type="button" aria-pressed={panelView === 'study'} onClick={() => setPanelView('study')}>学习</button>
+                  <button type="button" aria-pressed={panelView === 'play'} onClick={() => setPanelView('play')}>互动</button>
+                </nav>
+              ) : <button type="button" className="pet-panel-back" onClick={() => setPanelView('play')}>
+                <Icon name="chevronRight" size={13} />返回互动
+              </button>}
+              {desktop && <button type="button" className="pet-close" onClick={() => desktop.closePet()}>关闭桌宠</button>}
+            </header>
+            {panelView === 'study' ? <>
             <div className="pet-task" role="status">
               <span className="pet-context"><Icon name="flag" size={13} />当前目标</span>
               <strong title={title}>{title}</strong>
@@ -327,7 +437,7 @@ export function DesktopPet() {
                   {settings.resting ? '我休息好了' : '歇一会儿'}
                 </button>
                 <button className="pet-interact" type="button" onClick={() => playInteraction(false)}
-                  disabled={companion.saving || displayState === 'sleepy' || displayState === 'thinking'}>
+                  disabled={!canInteract}>
                   <Icon name="sparkles" size={13} />互动一下
                 </button>
               </>}
@@ -337,11 +447,40 @@ export function DesktopPet() {
                 <button type="button" className="pet-retry" onClick={() => companion.refresh()}>重新读取陪伴设置</button>
               </>}
             </div>
-            {desktop && <button type="button" className="pet-close" onClick={() => desktop.closePet()}>关闭桌宠</button>}
+            </> : panelView === 'play' ? <div className="pet-play">
+              <div className="pet-play-actions" role="group" aria-label="和桌宠互动">
+                <button type="button" disabled={!canInteract} onClick={() => playGesture('pat')}><Icon name="sparkles" size={16} />摸摸头</button>
+                <button type="button" disabled={!canInteract} onClick={() => playGesture('highFive')}><Icon name="hand" size={16} />击掌</button>
+                {desktop?.startPetWalk && <button type="button" disabled={!canInteract || reducedMotion} onClick={startWalk}
+                  title={reducedMotion ? '系统已开启减少动态效果' : undefined}><Icon name="footprints" size={16} />出去走走</button>}
+              </div>
+              <div className="pet-play-tools">
+                <button type="button" onClick={() => setPanelView('focus')}>
+                  <Icon name="clock" size={15} /><span>陪学计时</span><small>{focus.phase === 'ready' ? '25 分钟' : clockText(focus.remaining)}</small><Icon name="chevronRight" size={14} />
+                </button>
+                <button type="button" onClick={() => setPanelView('review')}>
+                  <Icon name="layers" size={15} /><span>30 秒复习</span><Icon name="chevronRight" size={14} />
+                </button>
+                <button type="button" onClick={() => setPanelView('wardrobe')}>
+                  <Icon name="outfit" size={15} /><span>桌宠装扮</span>{home && <small>{home.total_xp} XP</small>}<Icon name="chevronRight" size={14} />
+                </button>
+              </div>
+            </div> : panelView === 'focus' ? (
+              <PetFocus focus={focus} resting={displayState === 'sleepy'} canStart={resting === false && !walking} />
+            ) : panelView === 'wardrobe' ? (
+              <PetWardrobe equipped={outfit} xp={home?.total_xp ?? null} error={error} onEquip={equipOutfit}
+                onRetry={() => setRetry(previous => previous + 1)} />
+            ) : (
+              <PetQuickReview openWorkspace={() => open(false)} />
+            )}
           </section>
-        ) : <p className="pet-caption" role="status">{caption}</p>}
+        ) : <p className="pet-caption" data-focus={focusCaption && !walking ? focus.phase : undefined}
+          role={focusRunning && focusCaption && !walking ? 'timer' : 'status'}>
+          {focusCaption && !walking && <Icon name={focus.phase === 'done' ? 'flag' : 'clock'} size={13} />}
+          {caption}
+        </p>}
       </div>
-      <p className="visually-hidden" role="status">{activeGesture && !activeGesture.automatic ? gestureMessages[activeGesture.kind] : ''}</p>
+      <p className="visually-hidden" role="status">{activeGesture && !activeGesture.automatic && !walking ? gestureMessages[activeGesture.kind] : ''}</p>
     </main>
   )
 }

@@ -85,6 +85,41 @@ test('old successful responses are rejected even when their JSON body arrives af
   await assert.rejects(oldRequest, api.SessionChangedError)
 })
 
+test('session-bound reads pair resource data with the replacement identity after recovery', async t => {
+  const previous = globalThis.fetch, body = deferred(), reading = deferred()
+  t.after(() => { globalThis.fetch = previous })
+  let posts = 0, reads = 0
+  globalThis.fetch = path => {
+    if (path.endsWith('/session')) return Response.json({ user_id: ++posts === 1 ? 'old' : 'new' })
+    if (++reads === 1) return {
+      ok: true, status: 200, json: () => { reading.resolve(); return body.promise },
+    }
+    return Response.json({ total_xp: 10 })
+  }
+  const api = loadAPI()
+  const request = api.readSessionResource('/home', new AbortController().signal)
+  await reading.promise
+  await api.restoreSession(new api.APIError(401, 'unauthorized', 'expired'))
+  body.resolve({ total_xp: 60 })
+  assert.deepEqual(await request, { data: { total_xp: 10 }, session: 1, userID: 'new' })
+  assert.equal(reads, 2)
+})
+
+test('session-bound reads retry unauthorized requests only once', async t => {
+  const previous = globalThis.fetch
+  t.after(() => { globalThis.fetch = previous })
+  let posts = 0, reads = 0
+  globalThis.fetch = path => {
+    if (path.endsWith('/session')) { posts++; return session() }
+    reads++
+    return Response.json({ code: 'unauthorized', message: 'expired' }, { status: 401 })
+  }
+  const api = loadAPI()
+  await assert.rejects(api.readSessionResource('/knowledge-cards', new AbortController().signal), error => error.status === 401)
+  assert.equal(posts, 2)
+  assert.equal(reads, 2)
+})
+
 test('failed recovery stays shared for old 401s and allows an explicit reconnect', async t => {
   const previous = globalThis.fetch
   t.after(() => { globalThis.fetch = previous })

@@ -99,6 +99,27 @@ export function ensureSession() {
   return sessionRequest || requestSession()
 }
 
+export async function readSessionResource<T>(path: string, signal: AbortSignal) {
+  const initialSession = getSessionRevision()
+  async function read() {
+    signal.throwIfAborted()
+    const session = getSessionRevision()
+    const account = await ensureSession()
+    signal.throwIfAborted()
+    if (session !== getSessionRevision()) throw new SessionChangedError()
+    const data = await api<T>(path, { signal })
+    return { data, session, userID: account.user_id }
+  }
+
+  try {
+    return await read()
+  } catch (cause) {
+    signal.throwIfAborted()
+    if (initialSession === getSessionRevision() && !(cause instanceof SessionChangedError)) await restoreSession(cause)
+    return read()
+  }
+}
+
 // Requests from an older revision join its replacement instead of creating another identity.
 // Callers may reread Home once; resource writes must never be replayed for the new identity.
 export function restoreSession(cause: unknown): Promise<Session> {
