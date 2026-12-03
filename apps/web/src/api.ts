@@ -1,6 +1,11 @@
 export type CompanionState = 'idle' | 'happy' | 'thinking' | 'encouraging' | 'sleepy' | 'curious'
 export type Step = { id: string; title: string; description: string; completed: boolean }
-export type Goal = { id: string; title: string; status: string; conversation_id: string; steps: Step[] }
+export type Goal = { id: string; title: string; status: string; conversation_id: string; path_version: number; steps: Step[] }
+export type PathVersion = { version: number; reason: string; feedback: string; created_at: string; steps: Step[] }
+export type PathAdjustment = {
+  id: string; base_version: number; feedback: string; reason: string; kept_steps: Step[]
+  replacement_steps: { title: string; description: string }[]
+}
 export type Completion = { goal_id: string; step_id: string; xp_awarded: number; completed_at: string }
 export type Home = { goals: Goal[]; current_goal_id: string | null; current_step_id: string | null; total_xp: number; recent_records: Completion[] }
 export type Source = { id: string; title: string; excerpt: string; url: string; provider: 'zhihu' }
@@ -42,6 +47,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = await response.json()
   if (revision !== getSessionRevision()) throw new SessionChangedError()
   return data
+}
+
+export async function listPathVersions(goalID: string, signal?: AbortSignal) {
+  const result = await api<{ versions: PathVersion[] }>(`/goals/${encodeURIComponent(goalID)}/path-versions`, { signal })
+  return result.versions
 }
 
 export function sourceURL(value: string) {
