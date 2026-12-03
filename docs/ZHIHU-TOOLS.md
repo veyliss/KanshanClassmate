@@ -87,6 +87,8 @@ ZHIHU_TEACHING_KNOWLEDGE_BASES='[{"id":"123","name":"Go 并发专题","keywords"
 
 每个库需要唯一的数字字符串 ID、展示名称，以及至少一个主题关键词。目标或阶段命中关键词时，本轮教学在匹配的库中检索，最多请求 4 条文档资料。未填写配置时使用公开检索。教学引用编号与参考资料列表对应，每条知识库资料带库名、文档名和摘录。资料包含有效的 HTTPS 原文时，学习者可以直接打开原文。[知识库检索说明](https://developer.zhihu.com/docs?key=knowledge_search)
 
+上传自己整理的公开资料时，可以在相应库的 `document_urls` 中关联已核实的 HTTPS 原文。映射用知乎返回的 `RecallContentID` 匹配文件，例如 `"document_urls":{"doc-example":"https://go.dev/ref/spec#Channel_types"}`。
+
 ### 文件和异步任务
 
 `--file` 指定单个本地文件。上传结果中的文件 ID 用于后续显式创建任务。任务创建可传稳定的 `idempotency_key`，重试同次操作时沿用同一个键。工具模块提供单次查询，任务状态、进度、失败信息和有时效的下载地址由响应返回。[PDF 文档](https://developer.zhihu.com/docs?key=pdf_parse)、[PPT 文档](https://developer.zhihu.com/docs?key=ppt_generation)
@@ -115,4 +117,4 @@ answer, err := client.Chat(ctx, zhihu.ChatRequest{
 
 教学流程复用此模块进行知乎站内搜索，按需补搜全网，并在命中配置的主题时并行检索专题库。公开检索与专题库共享 15 秒预算，专题库最多等待 6 秒。独立工具使用 `ZHIHU_TIMEOUT` 和 `ZHIHU_UPLOAD_TIMEOUT`。学习目标规划和流式教学使用独立配置的 DeepSeek 或其他兼容模型。探索页和工具入口都可以按需调用知乎直答。[模型与知乎配置](../README.md#模型与知乎配置)
 
-本轮测试使用本地 HTTP 上游，真实账号授权、额度和生成效果保留到后续联调验收。
+本地模拟和真实账号的验收结果记录在项目计划中。[知乎接入计划与验收](../plans/ZHIHU-TOOLS.md)

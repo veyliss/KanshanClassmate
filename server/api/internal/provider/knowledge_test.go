@@ -29,6 +29,8 @@ func TestTeachingKnowledgeBaseConfig(t *testing.T) {
 		`[{"id":"1001","name":" ","keywords":["go"]}]`,
 		`[{"id":"1001","name":"Go","keywords":[" "]}]`,
 		`[{"id":"1001","name":"Go","keywords":["go"]},{"id":"1001","name":"Go","keywords":["channel"]}]`,
+		`[{"id":"1001","name":"Go","keywords":["channel"],"document_urls":{"doc-1":"https://localhost/private"}}]`,
+		`[{"id":"1001","name":"Go","keywords":["channel"],"document_urls":{"":"https://go.dev/ref/spec"}}]`,
 	} {
 		if bases, err := parseTeachingKnowledgeBases(invalid); err == nil || len(bases) != 0 {
 			t.Errorf("accepted invalid config %s: %+v %v", invalid, bases, err)
@@ -54,6 +56,32 @@ func TestTeachingKnowledgeBaseConfig(t *testing.T) {
 	}
 	if got := client.teachingKnowledgeBases[0].Name; got != "Go 并发专题" {
 		t.Fatalf("unexpected name %q", got)
+	}
+}
+
+func TestKnowledgeSourceUsesConfiguredPublicOriginalForItsDocument(t *testing.T) {
+	const original = "https://go.dev/ref/spec#Channel_types"
+	const upstream = "https://www.zhihu.com/document/1?utm_source=library"
+	target, err := parseTeachingKnowledgeBases(`[{"id":"1001","name":"Go 专题","keywords":["Channel"],"document_urls":{"doc-1":"` + original + `"}}]`)
+	if err != nil || len(target) != 1 {
+		t.Fatalf("document URL config: %v", err)
+	}
+	for _, test := range []struct {
+		name, documentID, upstreamURL, wantURL string
+	}{
+		{name: "configured original for uploaded document", documentID: "doc-1", wantURL: original},
+		{name: "upstream link for a document without an ID", upstreamURL: upstream, wantURL: upstream},
+		{name: "different document ID retains upstream link", documentID: "doc-2", upstreamURL: upstream, wantURL: upstream},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source, key := knowledgeSource(zhihu.KnowledgeMatch{
+				KnowledgeBaseID: "1001", RecallContentID: test.documentID, DocName: "<em>Go Channel 笔记</em>",
+				Content: []string{"发送等待接收。"}, OriginURL: test.upstreamURL,
+			}, target[0])
+			if key == "" || source.URL != test.wantURL || source.Title != "Go Channel 笔记" || source.Excerpt != "发送等待接收。" || source.KnowledgeBase != target[0].Name {
+				t.Fatalf("unexpected attributed document: %+v", source)
+			}
+		})
 	}
 }
 

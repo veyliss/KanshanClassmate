@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,9 +22,10 @@ const (
 )
 
 type teachingKnowledgeBase struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Keywords []string `json:"keywords"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Keywords     []string          `json:"keywords"`
+	DocumentURLs map[string]string `json:"document_urls,omitempty"`
 }
 
 func parseTeachingKnowledgeBases(value string) ([]teachingKnowledgeBase, error) {
@@ -47,6 +49,11 @@ func parseTeachingKnowledgeBases(value string) ([]teachingKnowledgeBase, error) 
 			base.Keywords[j] = normalizedKnowledgeTopic(keyword)
 			if base.Keywords[j] == "" {
 				return nil, errors.New("teaching knowledge base keywords must be non-empty")
+			}
+		}
+		for document, link := range base.DocumentURLs {
+			if document == "" || document != strings.TrimSpace(document) || sourceURLKey(link, false) == "" {
+				return nil, errors.New("teaching knowledge document URLs require a document key and a valid HTTPS link")
 			}
 		}
 	}
@@ -100,10 +107,10 @@ func searchKnowledgeSources(ctx context.Context, client *zhihu.Client, query str
 	ctx, cancel := context.WithTimeout(ctx, knowledgeSearchTimeout)
 	defer cancel()
 	ids := make([]string, 0, len(selected))
-	names := make(map[string]string, len(selected))
+	bases := make(map[string]teachingKnowledgeBase, len(selected))
 	for _, base := range selected {
 		ids = append(ids, base.ID)
-		names[base.ID] = base.Name
+		bases[base.ID] = base
 	}
 	started := time.Now()
 	result, err := client.SearchKnowledge(ctx, zhihu.KnowledgeSearchOptions{
@@ -116,11 +123,11 @@ func searchKnowledgeSources(ctx context.Context, client *zhihu.Client, query str
 	sources := make([]Source, 0, knowledgeSearchLimit)
 	seen := make(map[string]bool)
 	for _, match := range result.Items {
-		name := names[match.KnowledgeBaseID]
-		if name == "" {
+		base, exists := bases[match.KnowledgeBaseID]
+		if !exists {
 			continue
 		}
-		source, key := knowledgeSource(match, name)
+		source, key := knowledgeSource(match, base)
 		if key == "" || seen[key] {
 			continue
 		}
@@ -134,13 +141,13 @@ func searchKnowledgeSources(ctx context.Context, client *zhihu.Client, query str
 	return sources
 }
 
-func knowledgeSource(match zhihu.KnowledgeMatch, name string) (Source, string) {
+func knowledgeSource(match zhihu.KnowledgeMatch, base teachingKnowledgeBase) (Source, string) {
 	title := clipKnowledgeText(strings.TrimSpace(plainText(match.DocName)), 160)
 	excerpt := knowledgeExcerpt(match.Content)
 	if title == "" || excerpt == "" {
 		return Source{}, ""
 	}
-	link := match.OriginURL
+	link := cmp.Or(base.DocumentURLs[match.RecallContentID], match.OriginURL)
 	urlKey := sourceURLKey(link, false)
 	if urlKey == "" {
 		link = ""
@@ -155,7 +162,7 @@ func knowledgeSource(match zhihu.KnowledgeMatch, name string) (Source, string) {
 	hash := sha256.Sum256([]byte(key))
 	return Source{
 		ID: hex.EncodeToString(hash[:]), Title: title, Excerpt: excerpt, URL: link,
-		Provider: "zhihu", KnowledgeBase: name,
+		Provider: "zhihu", KnowledgeBase: base.Name,
 	}, key
 }
 
