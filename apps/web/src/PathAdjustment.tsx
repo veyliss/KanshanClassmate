@@ -54,6 +54,7 @@ export function PathAdjustment({ goal, onLearn, onLearnHistory, onPathChanged, o
   const feedbackTooLong = feedbackLength > 800
   const proposal = preview?.snapshot === currentSnapshot && preview.adjustment.base_version === goal.path_version ? preview.adjustment : null
   const currentVersion = versions?.find(version => version.version === goal.path_version)
+  const latestVersion = versions?.[0]?.version ?? goal.path_version
 
   useEffect(() => {
     active.current = true
@@ -233,8 +234,8 @@ export function PathAdjustment({ goal, onLearn, onLearnHistory, onPathChanged, o
         <summary><span><Icon name="book" size={17} />路径历史</span><span>{versions ? `${versions.length} 个版本` : ''}<Icon name="chevronDown" size={15} /></span></summary>
         {historyError ? <div className="path-adjustment-error" role="alert"><p>{historyError}</p><button type="button" onClick={() => setHistoryAttempt(value => value + 1)}>重新读取历史</button></div>
           : !versions ? <p className="path-adjustment-info" role="status">正在读取路径历史…</p>
-            : versions.map(version => <details key={version.version} className="path-version" data-version={version.version} open={version.version === goal.path_version}>
-              <summary><strong>第 {version.version} 版{version.version === goal.path_version ? ' · 当前路径' : ''}</strong><time dateTime={version.created_at}>{savedDate(version.created_at)}</time><Icon name="chevronDown" size={15} /></summary>
+            : versions.map(version => <details key={version.version} className="path-version" data-version={version.version} open={version.version === latestVersion}>
+              <summary><strong>第 {version.version} 版{version.version === latestVersion ? ' · 当前路径' : ''}</strong><time dateTime={version.created_at}>{savedDate(version.created_at)}</time><Icon name="chevronDown" size={15} /></summary>
               <p className="path-version-reason">{version.reason || '最初的学习规划。'}</p>
               {version.feedback && <p className="path-version-feedback">调整反馈：{version.feedback}</p>}
               <ol>{version.steps.map((step, index) => <li key={step.id}><div><span>阶段 {index + 1}{step.completed ? ' · 已完成' : ''}</span><h4>{step.title}</h4><p>{step.description}</p></div>

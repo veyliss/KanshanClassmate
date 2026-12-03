@@ -347,9 +347,10 @@ export function App() {
     }
   }
 
-  async function continueTo(selectedGoal: string, selectedStep: string, selectedReview?: string) {
+  async function continueTo(selectedGoal: string, selectedStep: string, selectedReview?: string, minimumVersion = 1) {
     const request = ++continuationRequest.current
-    const containsStage = (data: Home | null | undefined) => data?.goals.some(item => item.id === selectedGoal && item.steps.some(stage => stage.id === selectedStep))
+    const containsStage = (data: Home | null | undefined) => data?.goals.some(item =>
+      item.id === selectedGoal && item.path_version >= minimumVersion && item.steps.some(stage => stage.id === selectedStep))
     let path: PathVersion | undefined
     if (!containsStage(home)) {
       const version = navigationVersion.current, session = getSessionRevision()
@@ -379,6 +380,14 @@ export function App() {
       }
     }
     openLesson(selectedGoal, selectedStep, selectedReview, path)
+  }
+
+  function openPathVersion(selectedGoal: Goal, selectedStep: string, path: PathVersion) {
+    if (path.version > selectedGoal.path_version) {
+      void continueTo(selectedGoal.id, selectedStep, undefined, path.version)
+      return
+    }
+    openLesson(selectedGoal.id, selectedStep, undefined, path)
   }
 
   function askForHelp() {
@@ -629,7 +638,7 @@ export function App() {
             </div>}
             {view === 'roadmap' && (goal
               ? <Roadmap key={goal.id} goal={goal} onLearn={beginLearning} onNew={newGoal}
-                onLearnHistory={(id, path) => openLesson(goal.id, id, undefined, path)}
+                onLearnHistory={(id, path) => openPathVersion(goal, id, path)}
                 onPathChanged={() => refreshPath(goal.id)} onUnauthorized={recoverSession} />
               : <><div className="empty-intro"><Icon name="route" size={26} /><div><h2>第一条路径，从目标开始</h2><p>生成后，你可以在这里选择阶段、查看进度。</p></div></div>{goalForm}</>)}
             {view === 'learn' && (lessonGoal && step
