@@ -2,10 +2,11 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import idle from '../../../assets/liu-kanshan/animations/idle.gif'
 import thinking from '../../../assets/liu-kanshan/animations/use-computer.gif'
 import encouraging from '../../../assets/liu-kanshan/animations/wave.gif'
-import sleepy from '../../../assets/liu-kanshan/animations/doze.gif'
+import sleepy from '../../../assets/liu-kanshan/animations/sleeping.gif'
 import happy from '../../../assets/liu-kanshan/animations/dribble.gif'
 import curious from '../../../assets/liu-kanshan/animations/sway.gif'
-import still from '../../../assets/liu-kanshan/animations/idle-still.png'
+import idleStill from '../../../assets/liu-kanshan/animations/idle-still.png'
+import sleepyStill from '../../../assets/liu-kanshan/animations/sleeping-still.png'
 import type { CompanionState } from './api'
 import './companion-motion.css'
 
@@ -24,6 +25,7 @@ type Poses = { current: string; previous?: string }
 
 export function CompanionImage({ state }: { state: CompanionState }) {
   const reduced = useSyncExternalStore(subscribeToMotion, prefersStill, () => true)
+  const still = state === 'sleepy' ? sleepyStill : idleStill
   const [poses, setPoses] = useState<Poses>({ current: still })
 
   useEffect(() => {
@@ -48,7 +50,7 @@ export function CompanionImage({ state }: { state: CompanionState }) {
       }
     }, 85)
     return () => { current = false; clearTimeout(start); clearTimeout(settle) }
-  }, [state, reduced])
+  }, [state, reduced, still])
 
   useEffect(() => {
     if (!poses.previous) return

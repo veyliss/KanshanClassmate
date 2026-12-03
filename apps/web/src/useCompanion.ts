@@ -11,7 +11,7 @@ function allowsGreeting(settings: CompanionSettings) {
 }
 
 export function companionDisplayState(state: CompanionState, settings: CompanionSettings | null): CompanionState {
-  if (!settings || state === 'thinking') return state
+  if (!settings) return state
   if (settings.resting) return 'sleepy'
   return state === 'sleepy' ? 'idle' : state
 }

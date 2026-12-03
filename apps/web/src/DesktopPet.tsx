@@ -186,7 +186,7 @@ export function DesktopPet() {
                   <label><input type="checkbox" checked={settings.do_not_disturb} disabled={companion.saving}
                     onChange={event => void companion.update({ do_not_disturb: event.target.checked })} />免打扰</label>
                 </div>
-                <button className="pet-rest" type="button" disabled={companion.saving || state === 'thinking'}
+                <button className="pet-rest" type="button" disabled={companion.saving || displayState === 'thinking'}
                   onClick={() => void companion.update({ resting: !settings.resting })}>
                   {settings.resting ? '我休息好了' : '歇一会儿'}
                 </button>

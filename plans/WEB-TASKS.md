@@ -49,7 +49,7 @@
 | `idle` | [待机](../assets/liu-kanshan/animations/idle.gif) · [待机静帧](../assets/liu-kanshan/animations/idle-still.png) |
 | `thinking` | [用电脑](../assets/liu-kanshan/animations/use-computer.gif) |
 | `encouraging` | [打招呼](../assets/liu-kanshan/animations/wave.gif) |
-| `sleepy` | [瞌睡](../assets/liu-kanshan/animations/doze.gif) |
+| `sleepy` | [睡眠循环](../assets/liu-kanshan/animations/sleeping.gif) · [睡眠静帧](../assets/liu-kanshan/animations/sleeping-still.png) |
 | `happy` | [运球](../assets/liu-kanshan/animations/dribble.gif) |
 | `curious` | [晃悠](../assets/liu-kanshan/animations/sway.gif) |
 
