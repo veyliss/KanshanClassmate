@@ -30,7 +30,9 @@ type Client struct {
 	Model                  string
 	ZhihuBaseURL           string
 	ZhihuSecret            string
+	ZhidaModel             string
 	HTTPClient             *http.Client
+	zhidaTimeout           string
 	teachingKnowledgeBases []teachingKnowledgeBase
 }
 
@@ -38,7 +40,8 @@ func FromEnv() *Client {
 	client := &Client{
 		BaseURL: os.Getenv("LLM_BASE_URL"), APIKey: os.Getenv("LLM_API_KEY"),
 		Model: os.Getenv("LLM_MODEL"), ZhihuSecret: os.Getenv("ZHIHU_ACCESS_SECRET"),
-		ZhihuBaseURL: os.Getenv("ZHIHU_BASE_URL"),
+		ZhihuBaseURL: os.Getenv("ZHIHU_BASE_URL"), ZhidaModel: os.Getenv("ZHIHU_ZHIDA_MODEL"),
+		zhidaTimeout: os.Getenv("ZHIHU_TIMEOUT"),
 	}
 	bases, err := parseTeachingKnowledgeBases(os.Getenv("ZHIHU_TEACHING_KNOWLEDGE_BASES"))
 	if err != nil {

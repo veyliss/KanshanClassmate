@@ -128,6 +128,59 @@ paths:
                     maxItems: 20
                     items: {$ref: '#/components/schemas/Completion'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /explore/hot-topics:
+    get:
+      operationId: listZhihuHotTopics
+      summary: 查看知乎热榜话题
+      description: 返回最近一次成功读取的热榜，缓存 5 分钟。原文链接保留查询参数，排名沿用上游顺序。
+      responses:
+        '200':
+          description: 可展示的热榜话题，榜单无可用结果时返回空数组
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [topics]
+                properties:
+                  topics:
+                    type: array
+                    maxItems: 10
+                    items: {$ref: '#/components/schemas/HotTopic'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /explore/zhida:
+    post:
+      operationId: streamZhidaAnswer
+      summary: 提交一个独立问题，流式接收知乎直答生成的正文
+      description: |
+        使用匿名会话鉴权。问题去除首尾空白后必须包含 1 至 2000 个字符，请求体上限为 32 KiB。
+        直答使用服务端配置的知乎模型档位。此单轮回答展示在知乎直答页面。
+        客户端取消请求会结束对应的上游调用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [question]
+              properties:
+                question: {type: string, minLength: 1, maxLength: 2000}
+      responses:
+        '200':
+          description: delta 逐段返回 text，随后以带 provider 的 done 或带 code 和 message 的 error 结束。
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: |
+                event: delta
+                data: {"text":"这里是回答正文。"}
+
+                event: done
+                data: {"provider":"zhihu_zhida"}
+
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /goals:
     post:
       operationId: createGoal
@@ -753,6 +806,15 @@ components:
       format: iri
       pattern: '^[Hh][Tt][Tt][Pp][Ss]://'
       description: 经过校验的原文 HTTPS 链接，保留路径、查询参数和定位片段。
+    HotTopic:
+      type: object
+      required: [id, rank, title, excerpt, url]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        rank: {type: integer, minimum: 1, maximum: 10}
+        title: {type: string, minLength: 1, maxLength: 200}
+        excerpt: {type: string, maxLength: 400}
+        url: {$ref: '#/components/schemas/OriginalURL'}
     TopicQuestion:
       type: object
       required: [id, title, url]
