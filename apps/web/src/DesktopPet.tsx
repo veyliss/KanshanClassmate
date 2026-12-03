@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, ensureSession, errorMessage, getSessionRevision, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
-import { CompanionImage, companionCaptions, type CompanionGesture, type GesturePlayback } from './Companion'
+import { CompanionImage, companionCaptions, reducedMotionQuery, type CompanionGesture, type GesturePlayback } from './Companion'
 import { Icon } from './Icon'
 import { companionDisplayState, useCompanion } from './useCompanion'
 import './pet.css'
@@ -20,9 +20,12 @@ type PetLayout = {
   panelRevision?: number
 }
 type PanelHost = { popup: Window; body: HTMLElement; stylesReady: Promise<void[]> }
+type PetGesture = GesturePlayback & { automatic: boolean }
 
 const interactions = ['wave', 'peek', 'hop'] as const
 const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', wake: '醒来啦。' }
+const idleDelayMin = 30_000
+const idleDelayMax = 60_000
 
 declare global {
   interface Window {
@@ -79,7 +82,7 @@ export function DesktopPet() {
   const [layout, setLayout] = useState<PetLayout | null>(null)
   const [panelHost, setPanelHost] = useState<PanelHost | null>(null)
   const [state, setState] = useState<CompanionState>('idle')
-  const [gesture, setGesture] = useState<GesturePlayback>()
+  const [gesture, setGesture] = useState<PetGesture>()
   const [home, setHome] = useState<Home | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -98,13 +101,24 @@ export function DesktopPet() {
   const { settings, greeting } = companion
   const displayState = companionDisplayState(state, settings)
   const resting = settings?.resting
-  const activeGesture = displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ? undefined : gesture
-  const playGesture = useCallback((kind: CompanionGesture) => {
-    setGesture({ kind, id: nextPlaybackID.current++ })
+  const canAutoplay = displayState === 'idle' && settings?.resting === false && !settings.do_not_disturb && !companion.saving
+  const gestureBlocked = displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ||
+    (gesture?.automatic && !canAutoplay)
+  const activeGesture = gestureBlocked ? undefined : gesture
+  const playGesture = useCallback((kind: CompanionGesture, automatic = false) => {
+    setGesture({ kind, automatic, id: nextPlaybackID.current++ })
   }, [])
   const finishGesture = useCallback((finished: GesturePlayback) => {
     setGesture(current => current?.id === finished.id ? undefined : current)
   }, [])
+  const returnToIdle = useCallback((finished: CompanionState) => {
+    setState(current => current === finished ? 'idle' : current)
+  }, [])
+  const playInteraction = useCallback((automatic: boolean) => {
+    const index = nextInteraction.current
+    playGesture(interactions[index], automatic)
+    nextInteraction.current = (index + 1) % interactions.length
+  }, [playGesture])
 
   useEffect(() => {
     if (gesture && !activeGesture) finishGesture(gesture)
@@ -114,6 +128,30 @@ export function DesktopPet() {
     if (wasResting.current && resting === false) playGesture('wake')
     wasResting.current = resting === true
   }, [resting, playGesture])
+
+  useEffect(() => {
+    if (!canAutoplay || expanded || gesture) return
+    const reducedMotion = window.matchMedia(reducedMotionQuery)
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    function schedule() {
+      clearTimeout(timer)
+      if (document.hidden || reducedMotion.matches) return
+      const delay = idleDelayMin + Math.random() * (idleDelayMax - idleDelayMin)
+      timer = setTimeout(() => {
+        if (!document.hidden && !reducedMotion.matches) playInteraction(true)
+      }, delay)
+    }
+
+    schedule()
+    document.addEventListener('visibilitychange', schedule)
+    reducedMotion.addEventListener('change', schedule)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', schedule)
+      reducedMotion.removeEventListener('change', schedule)
+    }
+  }, [canAutoplay, expanded, gesture, playInteraction])
 
   useLayoutEffect(() => {
     document.documentElement.classList.add('pet-window')
@@ -208,12 +246,6 @@ export function DesktopPet() {
     setPanelOpen(false)
   }
 
-  function playInteraction() {
-    const index = nextInteraction.current
-    playGesture(interactions[index])
-    nextInteraction.current = (index + 1) % interactions.length
-  }
-
   function renderPanel(content: ReactNode) {
     if (!panelHost || panelRevision === undefined || panelHost.popup.closed) return content
     return createPortal(
@@ -251,7 +283,7 @@ export function DesktopPet() {
         <button type="button" className="pet-toggle" ref={toggleButton}
           aria-label={expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
           aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={() => setPanelOpen(!expanded)}>
-          <CompanionImage state={displayState} gesture={activeGesture} onGestureEnd={finishGesture} />
+          <CompanionImage state={displayState} gesture={activeGesture} onGestureEnd={finishGesture} onReturnToIdle={returnToIdle} />
         </button>
         {desktop && <div className="pet-grip" title="拖动这里移动桌宠" aria-hidden="true" />}
       </div>
@@ -294,7 +326,7 @@ export function DesktopPet() {
                   onClick={() => void companion.update({ resting: !settings.resting })}>
                   {settings.resting ? '我休息好了' : '歇一会儿'}
                 </button>
-                <button className="pet-interact" type="button" onClick={playInteraction}
+                <button className="pet-interact" type="button" onClick={() => playInteraction(false)}
                   disabled={companion.saving || displayState === 'sleepy' || displayState === 'thinking'}>
                   <Icon name="sparkles" size={13} />互动一下
                 </button>
@@ -309,7 +341,7 @@ export function DesktopPet() {
           </section>
         ) : <p className="pet-caption" role="status">{caption}</p>}
       </div>
-      <p className="visually-hidden" role="status">{activeGesture ? gestureMessages[activeGesture.kind] : ''}</p>
+      <p className="visually-hidden" role="status">{activeGesture && !activeGesture.automatic ? gestureMessages[activeGesture.kind] : ''}</p>
     </main>
   )
 }

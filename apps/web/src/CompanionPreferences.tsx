@@ -33,7 +33,7 @@ export function CompanionPreferences({ settings, loading, saving, error, onUpdat
             aria-describedby="greetings-enabled-hint" onChange={event => void change({ greetings_enabled: event.target.checked })} />
         </div>
         <div className="companion-settings-row">
-          <label htmlFor="do-not-disturb"><strong>免打扰</strong><span id="do-not-disturb-hint">开启后暂停问候。</span></label>
+          <label htmlFor="do-not-disturb"><strong>免打扰</strong><span id="do-not-disturb-hint">开启后暂停问候和桌宠的自动动作。</span></label>
           <input type="checkbox" id="do-not-disturb" checked={settings.do_not_disturb} disabled={saving}
             aria-describedby="do-not-disturb-hint" onChange={event => void change({ do_not_disturb: event.target.checked })} />
         </div>

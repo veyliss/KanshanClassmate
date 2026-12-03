@@ -39,27 +39,28 @@ export type CompanionGesture = keyof typeof gestureClips | 'hop'
 export type GesturePlayback = { kind: CompanionGesture; id: number }
 export const companionCaptions = { idle: '今天也一起学一点。', thinking: '让我想一想…', encouraging: '慢慢来，我们换个方式。', sleepy: '休息一下，下次接着来。', happy: '又向前走了一步！', curious: '发现了一些值得探索的内容。' }
 
-const motionPreference = '(prefers-reduced-motion: reduce)'
+export const reducedMotionQuery = '(prefers-reduced-motion: reduce)'
 function subscribeToMotion(change: () => void) {
-  const query = window.matchMedia(motionPreference)
+  const query = window.matchMedia(reducedMotionQuery)
   query.addEventListener('change', change)
   return () => query.removeEventListener('change', change)
 }
-const prefersStill = () => window.matchMedia(motionPreference).matches
+const prefersStill = () => window.matchMedia(reducedMotionQuery).matches
 
 type Poses = { current: string; previous?: string }
 
-export function CompanionImage({ state, gesture, onGestureEnd }: {
+export function CompanionImage({ state, gesture, onGestureEnd, onReturnToIdle }: {
   state: CompanionState
   gesture?: GesturePlayback
   onGestureEnd?: (gesture: GesturePlayback) => void
+  onReturnToIdle?: (state: CompanionState) => void
 }) {
   const reduced = useSyncExternalStore(subscribeToMotion, prefersStill, () => true)
   const still = state === 'sleepy' ? sleepyStill : idleStill
   const [poses, setPoses] = useState<Poses>({ current: still })
   const clip = gesture && gesture.kind !== 'hop' ? gestureClips[gesture.kind] : undefined
   const source = clip?.src ?? images[state]
-  const settleToIdle = !gesture && (state === 'happy' || state === 'encouraging')
+  const idleAfter = !gesture && (state === 'happy' || state === 'encouraging') ? state : undefined
 
   useEffect(() => {
     if (reduced || gesture?.kind === 'hop') {
@@ -95,9 +96,12 @@ export function CompanionImage({ state, gesture, onGestureEnd }: {
       if (!current) return
       if (clip && gesture && onGestureEnd) {
         settle = setTimeout(() => onGestureEnd(gesture), clip.duration)
-      } else if (settleToIdle) {
+      } else if (idleAfter) {
         // The original dribble and wave each return to the standing pose after 80 frames at 20 fps.
-        settle = setTimeout(() => { void show(idle) }, 4000)
+        settle = setTimeout(() => {
+          if (onReturnToIdle) onReturnToIdle(idleAfter)
+          else void show(idle)
+        }, 4000)
       }
     }, clip ? 0 : 85)
     return () => {
@@ -106,7 +110,7 @@ export function CompanionImage({ state, gesture, onGestureEnd }: {
       clearTimeout(settle)
       if (playbackURL) URL.revokeObjectURL(playbackURL)
     }
-  }, [clip, gesture, onGestureEnd, reduced, settleToIdle, source, still])
+  }, [clip, gesture, idleAfter, onGestureEnd, onReturnToIdle, reduced, source, still])
 
   useEffect(() => {
     if (!poses.previous) return
