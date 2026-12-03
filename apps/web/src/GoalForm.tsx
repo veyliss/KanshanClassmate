@@ -53,7 +53,7 @@ export function GoalForm({ title, onTitle, onSubmit, creating, inputRef, error, 
   return <div className="goal-entry">
     <form className="goal-form" onSubmit={event => { clearReplacement(); onSubmit(event) }} aria-busy={creating}>
       <div className="section-label"><Icon name="pencil" /><h2><label htmlFor="goal">新建学习目标</label></h2></div>
-      <p id="goal-hint">看山会把你的目标拆成 3 至 5 个阶段。</p>
+      <p id="goal-hint">看山会根据你的目标安排学习阶段。</p>
       {offeredTopic && replacementPrompt}
       <div className="goal-editor">
         <textarea ref={inputRef} id="goal" value={title} maxLength={500} rows={3} required

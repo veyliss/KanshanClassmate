@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { CompanionState, Goal, Message, Step } from './api'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type Step } from './api'
 import type { LearningConversation } from './LearningConversation'
 import { Icon } from './Icon'
 import { ChatComposer, learningPrompts } from './ChatComposer'
@@ -12,6 +12,8 @@ import { LearningReview } from './LearningReview'
 import { draftWithReviewQuestion } from './reviewTask'
 import { captureReadingPosition, conversationScrollState, restoreReadingPosition, type ConversationReading, type ConversationReadingStore } from './conversationReading'
 import { parseArrowFlow } from './lessonFlow'
+import { BranchTrail, LearningBranches } from './LearningBranches'
+import { studyStorageKey } from './recentLessons'
 import './learn.css'
 
 type Props = {
@@ -24,6 +26,11 @@ type Props = {
   focusVersion: number
   goal: Goal
   step: Step
+  branch?: BranchLocation
+  focusMessageID?: string
+  onOpenBranch: (id: string) => void
+  onOpenAncestor: (id: string, sourceID?: string) => void
+  onBranchCreated: (branch: BranchLocation) => void
   onState: (state: CompanionState) => void
   onUnauthorized: (cause: unknown) => Promise<void>
   completing: boolean
@@ -42,7 +49,13 @@ function stageTitle(title: string) {
   return title.replace(/^(?:第\s*[零〇一二三四五六七八九十百两\d]+\s*(?:阶段|节|课)|阶段\s*[零〇一二三四五六七八九十百两\d]+)\s*[：:、.．–—\-]\s*/u, '').trim() || title
 }
 
-function readDraft(key: string) {
+function readDraft(key: string, storageKey: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    if (saved && typeof saved.text === 'string') {
+      return { text: saved.text, replyToID: typeof saved.replyToID === 'string' ? saved.replyToID : null }
+    }
+  } catch { /* Existing drafts can still be restored from the current tab. */ }
   try {
     const text = sessionStorage.getItem(key) || ''
     return { text, replyToID: text ? sessionStorage.getItem(key + '.reply-to') : null }
@@ -62,23 +75,31 @@ function contextualPrompts(content: string) {
 export function Learn({
   conversationSession, readingPositions, onOpenPartner, headerLeading, goalContext, onOpenPath, focusVersion, goal, step, onState,
   onUnauthorized, completing, completed, onComplete, nextStage, promptRequest, reviewID, onExitReview, onRestCommitted,
-  historicalVersion, retired,
+  historicalVersion, retired, branch, focusMessageID, onOpenBranch, onOpenAncestor, onBranchCreated,
 }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
-  const { messages, loading, activeRequest, recovering, error, emptySourcesFor, companionState } =
+  const { messages, loading, activeRequest, recovering, error, errorStepID, emptySourcesFor, companionState } =
     useSyncExternalStore(conversationSession.subscribe, conversationSession.getSnapshot)
   const streaming = activeRequest !== null
-  const readingScope = `${goal.conversation_id}.${step.id}`
+  const nodeID = branch?.id ?? step.id
+  const readingScope = `${goal.conversation_id}.${nodeID}`
   const draftKey = `kanshan.draft.${readingScope}`
-  const [{ text: draft, replyToID }, setDraft] = useState(() => readDraft(draftKey))
+  const durableDraftKey = studyStorageKey(readingPositions.userID, `draft.${readingScope}`)
+  const [{ text: draft, replyToID }, setDraft] = useState(() => readDraft(draftKey, durableDraftKey))
   const [filter, setFilter] = useState<{ scope: string; allSteps: boolean }>()
-  const allSteps = filter?.scope === readingScope ? filter.allSteps : readingPositions.get(readingScope)?.allSteps ?? false
+  const allSteps = !branch && (filter?.scope === readingScope ? filter.allSteps : readingPositions.get(readingScope)?.allSteps ?? false)
   const positionKey = allSteps ? 'allPosition' : 'stagePosition'
   const readingMode = `${readingScope}:${positionKey}`
   const [stageOpen, setStageOpen] = useState(false)
   const [titleClipped, setTitleClipped] = useState(false)
   const [showLatest, setShowLatest] = useState(false)
   const [prefillError, setPrefillError] = useState('')
+  const [children, setChildren] = useState<{ parent: string; items: Branch[] }>()
+  const [branchError, setBranchError] = useState('')
+  const [openingBranch, setOpeningBranch] = useState(false)
+  const branchRequest = useRef<AbortController | null>(null)
+  const branchAttempt = useRef<{ signature: string; key: string } | null>(null)
+  const lastFocus = useRef<string | undefined>(undefined)
   const conversation = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const restoredReading = useRef<string | null>(null)
@@ -100,10 +121,31 @@ export function Learn({
   useEffect(() => {
     lastSuggestion.current = ''
     entrance.current = null
-    setDraft(readDraft(draftKey))
+    setDraft(readDraft(draftKey, durableDraftKey))
     setStageOpen(false)
     setPrefillError('')
-  }, [draftKey])
+    setBranchError('')
+    setOpeningBranch(false)
+    branchAttempt.current = null
+    return () => {
+      branchRequest.current?.abort()
+      branchRequest.current = null
+    }
+  }, [draftKey, durableDraftKey])
+
+  const branchCount = branch?.branch_count ?? step.branch_count ?? 0
+  useEffect(() => {
+    if (!branchCount) return
+    const request = new AbortController()
+    void listBranches(goal.id, nodeID, request.signal).then(items => {
+      if (!request.signal.aborted) setChildren({ parent: nodeID, items })
+    }).catch(async cause => {
+      if (!request.signal.aborted) {
+        try { await onUnauthorized(cause) } catch { /* Opening the branch list can retry the read. */ }
+      }
+    })
+    return () => request.abort()
+  }, [goal.id, nodeID, branchCount, onUnauthorized])
 
   useEffect(() => {
     if (loading || focusVersion === focusHandled.current) return
@@ -120,6 +162,10 @@ export function Learn({
     const replyToID = text ? reference : null
     setDraft({ text, replyToID })
     setPrefillError('')
+    try {
+      if (text) localStorage.setItem(durableDraftKey, JSON.stringify({ text, replyToID }))
+      else localStorage.removeItem(durableDraftKey)
+    } catch { /* Local storage may be unavailable. */ }
     try {
       if (text) sessionStorage.setItem(draftKey, text)
       else sessionStorage.removeItem(draftKey)
@@ -153,6 +199,19 @@ export function Learn({
       setShowLatest(conversationScrollState(container).showLatest)
     }
   }, [messages, loading, readingMode, readingScope, positionKey, readingPositions])
+
+  useLayoutEffect(() => {
+    const container = conversation.current
+    if (!focusMessageID) { lastFocus.current = undefined; return }
+    if (!container || lastFocus.current === focusMessageID) return
+    const target = container.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusMessageID)}"]`)
+    if (target) {
+      lastFocus.current = focusMessageID
+      container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 12
+      target.focus({ preventScroll: true })
+      rememberReading(container)
+    }
+  }, [focusMessageID, messages, readingScope])
 
   // Only the locally submitted turn gets an entrance. Its DOM identity survives SSE metadata and retries.
   useLayoutEffect(() => {
@@ -224,19 +283,57 @@ export function Learn({
   }
 
   function send(content: string, retry?: Message, reference?: string) {
-    const request = conversationSession.send(content, step.id, onRestCommitted, retry, reference)
+    if (branchRequest.current) return
+    const request = conversationSession.send(content, nodeID, onRestCommitted, retry, reference, !!branch)
     if (!request) return
     entrance.current = { request, scope: draftKey, question: !retry }
     followLatest()
     if (!retry && content.trim() === draft.trim()) updateDraft('')
   }
 
+  async function openQuestionBranch(input: BranchInput) {
+    if (branchRequest.current) return
+    const question = 'question' in input ? input.question.trim() : undefined
+    if (question !== undefined && (!question || streaming || loading)) return
+    if (conversation.current) rememberReading(conversation.current)
+    const signature = JSON.stringify(input)
+    if (branchAttempt.current?.signature !== signature) branchAttempt.current = { signature, key: crypto.randomUUID() }
+    const controller = new AbortController()
+    branchRequest.current = controller
+    setOpeningBranch(true)
+    setBranchError('')
+    try {
+      const location = await createBranch(goal.id, nodeID, input, branchAttempt.current.key, controller.signal)
+      if (controller.signal.aborted) return
+      if (question) {
+        const started = conversationSession.send(question, location.id, onRestCommitted, undefined, undefined, true)
+        if (!started) {
+          const storage = studyStorageKey(readingPositions.userID, `draft.${goal.conversation_id}.${location.id}`)
+          try { localStorage.setItem(storage, JSON.stringify({ text: question })) } catch { /* The branch title still preserves the question. */ }
+        }
+        if ('question' in input && composerInput.current?.value === input.question) updateDraft('')
+      }
+      onBranchCreated(location)
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        try { await onUnauthorized(cause) } catch (failure) {
+          if (!controller.signal.aborted) setBranchError(`未能打开分支。${errorMessage(failure)}`)
+        }
+      }
+    } finally {
+      if (branchRequest.current === controller) {
+        branchRequest.current = null
+        setOpeningBranch(false)
+      }
+    }
+  }
+
   const stage = stageTitle(step.title)
   const stageNumber = goal.steps.findIndex(item => item.id === step.id) + 1
-  const hasOtherSteps = messages.some(item => item.step_id !== step.id)
-  const displayedMessages = allSteps ? messages : messages.filter(item => item.step_id === step.id)
+  const hasOtherSteps = !branch && messages.some(item => !item.is_branch && item.step_id !== nodeID)
+  const displayedMessages = allSteps ? messages.filter(item => !item.is_branch) : messages.filter(item => item.step_id === nodeID)
   const lastReply = displayedMessages.at(-1)
-  const followUps = !streaming && lastReply?.role === 'assistant' && lastReply.step_id === step.id &&
+  const followUps = !streaming && lastReply?.role === 'assistant' && lastReply.step_id === nodeID &&
     lastReply.status === 'completed' && lastReply.content.trim() ? contextualPrompts(lastReply.content) : []
   const referenceContent = replyToID && messages.find(item => item.id === replyToID)?.content.trim().replace(/\s+/g, ' ')
   const replyReference = replyToID ? (referenceContent ? `引用回复 · ${referenceContent.slice(0, 80)}` : '引用看山的回复') : undefined
@@ -265,17 +362,21 @@ export function Learn({
   }
 
   return (
-    <section className="learning-space" aria-label="阶段学习对话">
+    <section className={`learning-space${branch ? ' is-branch' : ''}`} aria-label={branch ? '问题分支对话' : '阶段学习对话'}>
       <header className="learning-space-task">
         <div className="learning-space-task-row">
           {headerLeading}
-          <div className="learning-space-position" aria-label={`第 ${stageNumber} 节，共 ${goal.steps.length} 节`}>
+          {!branch && <div className="learning-space-position" aria-label={`第 ${stageNumber} 节，共 ${goal.steps.length} 节`}>
             <span>阶段 {stageNumber} / {goal.steps.length}</span>
-            <span className="learning-space-track" aria-hidden="true">
+            {goal.steps.length > 12 ? <progress className="learning-space-long-track" value={stageNumber} max={goal.steps.length} aria-label="当前阶段位置" />
+              : <span className="learning-space-track" aria-hidden="true"
+              style={{ '--stage-count': goal.steps.length } as CSSProperties}>
               {goal.steps.map(item => <i key={item.id} data-current={item.id === step.id} data-done={item.completed} />)}
-            </span>
-          </div>
+            </span>}
+          </div>}
           <div className="learning-space-heading">
+            {branch ? <><BranchTrail branch={branch} onOpen={onOpenAncestor} />
+              <h1 className="learning-space-stage-heading" title={branch.title}>{branch.title}</h1></> : <>
             <div className="learning-space-context">
               {goalContext}
               {hasOtherSteps && <button type="button" className="learning-space-history-toggle"
@@ -293,16 +394,17 @@ export function Learn({
                 <span ref={headingText}>{stage}</span><Icon name="chevronDown" size={15} />
               </button>
             </h1>
+            </>}
           </div>
           <div className="learning-space-header-tools">
-            <TopicQuestions key={readingScope} goalID={goal.id} stepID={step.id} stageTitle={stage} onUnauthorized={onUnauthorized} />
+            {!branch && <TopicQuestions key={readingScope} goalID={goal.id} stepID={step.id} stageTitle={stage} onUnauthorized={onUnauthorized} />}
             <button type="button" className="knowledge-cards-entry" onClick={() => knowledge.showIndex()} aria-haspopup="dialog">
               <Icon name="book" size={15} /><span>知识卡片</span>
             </button>
             <button type="button" className="learning-space-goal-path" aria-label={`查看学习路径：${goal.title}`} onClick={onOpenPath}>
               <Icon name="route" size={15} /><span>路径</span>
             </button>
-            {nextStage ? (
+            {branch ? <button type="button" className="learning-space-goal-path branch-return" onClick={() => onOpenAncestor(step.id)}>返回主线</button> : nextStage ? (
               <button type="button" className="learning-space-next" title={nextStage.title}
                 aria-label={`${nextStage.label}：${nextStage.title}`} onClick={() => {
                   nextStage.open()
@@ -311,7 +413,9 @@ export function Learn({
                 <span>{nextStage.label}</span><Icon name="arrowRight" size={15} />
               </button>
             ) : !retired && (completed ? (
-              <span className="learning-space-completed"><Icon name="check" size={15} />已完成</span>
+              goal.pending_milestones?.length && goal.steps.every(item => item.completed)
+                ? <button type="button" className="learning-space-next" onClick={onOpenPath}>规划下一段<Icon name="arrowRight" size={15} /></button>
+                : <span className="learning-space-completed"><Icon name="check" size={15} />已完成</span>
             ) : (
               <button type="button" className="learning-space-complete" onClick={onComplete} disabled={completing || streaming}>
                 <Icon name="check" size={15} /><span>{completing ? '保存中…' : '完成阶段'}</span>
@@ -320,15 +424,19 @@ export function Learn({
           </div>
         </div>
         {historicalVersion !== undefined && <p className="learning-space-history-note">历史路径 · 第 {historicalVersion} 版</p>}
-        <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
+        {branch && branchCount > 0 && <div className="learning-space-branch-children">
+          <LearningBranches key={nodeID} goalID={goal.id} parentID={nodeID} count={branchCount} onOpen={onOpenBranch} onUnauthorized={onUnauthorized} />
+        </div>}
+        {!branch && <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
           {titleClipped && <strong>{stage}</strong>}
           <p>{step.description}</p>
           {displayedMessages.length > 0 && <div className="learning-space-detail-actions">
             <button type="button" disabled={streaming || loading} onClick={startLesson}>请看山讲解这一阶段</button>
           </div>}
-        </div>
+          {stageOpen && <LearningBranches key={nodeID} goalID={goal.id} parentID={nodeID} count={branchCount} onOpen={onOpenBranch} onUnauthorized={onUnauthorized} />}
+        </div>}
       </header>
-      {reviewID && <LearningReview key={`${reviewID}:${goal.id}:${step.id}`} taskID={reviewID} goalID={goal.id} stepID={step.id}
+      {reviewID && <LearningReview key={`${reviewID}:${goal.id}:${nodeID}`} taskID={reviewID} goalID={goal.id} stepID={nodeID}
         onUnauthorized={onUnauthorized} onQuestion={addReviewQuestion} onExit={() => {
           onExitReview()
           requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
@@ -352,8 +460,10 @@ export function Learn({
               <button type="button" className="welcome-signature" title="查看刘看山" aria-haspopup="dialog" onClick={onOpenPartner}>
                 <MascotMark /><span>刘看山</span>
               </button>
-              <p>{step.description}</p>
-              <button type="button" className="primary" disabled={streaming} onClick={startLesson}>开始这一阶段<Icon name="arrowRight" size={15} /></button>
+              {branch ? <p className="branch-start-question">从这个问题接着问，或先回顾原提问。</p> : <>
+                <p>{step.description}</p>
+                <button type="button" className="primary" disabled={streaming} onClick={startLesson}>开始这一阶段<Icon name="arrowRight" size={15} /></button>
+              </>}
             </div>
           ) : (
             <div className="learning-space-transcript" ref={transcript}>
@@ -364,8 +474,9 @@ export function Learn({
                 const messageKey = `${message.request_id}:${message.role}`
                 const stageChanged = allSteps && (index === 0 || displayedMessages[index - 1].step_id !== message.step_id)
                 const messageStage = stageChanged && goal.steps.find(item => item.id === message.step_id)
+                const linkedBranch = children?.parent === nodeID && children.items.find(item => item.source_id === message.id)
                 return (
-                  <div key={messageKey} data-message-key={messageKey}>
+                  <div key={messageKey} data-message-key={messageKey} data-message-id={message.id} tabIndex={-1}>
                     {stageChanged && <p className="learning-space-message-stage">{messageStage ? messageStage.title : '早期对话'}</p>}
                     <article className={`learning-space-message learning-space-message-${message.role}`} aria-label={assistant ? '刘看山的回复' : '我的提问'} aria-busy={receiving}>
                       {message.content.trimStart() ? assistant
@@ -387,6 +498,22 @@ export function Learn({
                             </button>}
                         </div>
                       )}
+                      {!assistant && message.step_id === nodeID && message.id !== `${message.request_id}-user` && (
+                        <details className="branch-message-menu" onKeyDown={event => {
+                          if (event.key === 'Escape') {
+                            event.currentTarget.open = false
+                            event.currentTarget.querySelector('summary')?.focus({ preventScroll: true })
+                          }
+                        }}>
+                          <summary aria-label="提问更多操作">更多</summary>
+                          <div className="branch-message-actions"><button type="button" className="text-button" disabled={openingBranch} onClick={event => {
+                            const menu = event.currentTarget.closest('details')
+                            if (menu) menu.open = false
+                            if (linkedBranch) onOpenBranch(linkedBranch.id)
+                            else void openQuestionBranch({ source_id: message.id })
+                          }}>{linkedBranch ? '继续分支' : '开个分支'}</button></div>
+                        </details>
+                      )}
                       {message.status === 'failed' && <p className="learning-space-message-status">这一轮已中断，可以在下方重试。</p>}
                       {message === lastReply && followUps.length > 0 && <div className="learning-space-follow-ups" aria-label="跟进这条回复" role="group">
                         {followUps.map(prompt => <button key={prompt.label} type="button" onClick={() => prefill(prompt.replyText, message.id)}>
@@ -404,14 +531,16 @@ export function Learn({
       </div>
       {!knowledge.open && knowledge.feedback && <p className={`knowledge-cards-feedback${knowledge.feedback.error ? ' is-error' : ''}`} role={knowledge.feedback.error ? 'alert' : 'status'}>{knowledge.feedback.text}</p>}
       {recovering && <p className="learning-space-recovery" role="status">正在确认上轮状态，稍后可重试或继续提问。</p>}
-      {!recovering && replyingInAnotherStage && <p className="learning-space-recovery" role="status">看山正在回复另一阶段，可在对话记录里查看。</p>}
-      {error && (
+      {!recovering && replyingInAnotherStage && <p className="learning-space-recovery" role="status">看山正在另一处回复。回复结束后可以继续提问。</p>}
+      {error && (!errorStepID || errorStepID === nodeID) && (
         <div className="learning-space-error" role="alert">
           {error}
           {!messages.length && <button type="button" onClick={() => void conversationSession.load()}>重新读取</button>}
         </div>
       )}
       {prefillError && <p className="learning-space-error" role="status">{prefillError}</p>}
+      {branchError && <p className="learning-space-error" role="alert">{branchError}</p>}
+      {openingBranch && <p className="learning-space-recovery" role="status">正在开分支…</p>}
       {!streaming && retryMessage && (
         <div className="learning-space-retry">
           <span>继续刚才未完成的回复</span>
@@ -420,8 +549,9 @@ export function Learn({
       )}
       <ChatComposer key={draftKey} inputRef={composerInput} draft={draft} loading={loading} streaming={streaming} recovering={recovering}
         replyReference={replyReference} onRemoveReference={() => updateDraft(draft, null)}
-        onChange={updateDraft} onPrefill={prefill} onSend={() => send(draft, undefined, replyToID ?? undefined)} onPause={() => conversationSession.pause()} />
-      <KnowledgeCards goal={goal} state={knowledge} onUnauthorized={onUnauthorized} />
+        onChange={updateDraft} onPrefill={prefill} onSend={() => send(draft, undefined, replyToID ?? undefined)} onPause={() => conversationSession.pause()}
+        onOpenBranch={() => void openQuestionBranch({ question: draft })} openingBranch={openingBranch} />
+      <KnowledgeCards goal={goal} branch={branch} state={knowledge} onUnauthorized={onUnauthorized} />
     </section>
   )
 }

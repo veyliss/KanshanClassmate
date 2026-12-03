@@ -7,6 +7,7 @@ type Snapshot = {
   activeRequest: string | null
   recovering: boolean
   error: string
+  errorStepID?: string
   emptySourcesFor: string | null
   companionState: CompanionState | null
 }
@@ -69,7 +70,7 @@ export class LearningConversation {
     }
   }
 
-  send(content: string, stepID: string, onRestCommitted: () => void, retry?: Message, replyToID?: string) {
+  send(content: string, stepID: string, onRestCommitted: () => void, retry?: Message, replyToID?: string, isBranch?: boolean) {
     const text = content.trim()
     if (!text || this.disposed || this.reply || this.snapshot.loading) return
     const requestID = retry?.request_id ?? crypto.randomUUID()
@@ -79,12 +80,13 @@ export class LearningConversation {
     this.history?.abort()
     const user: Message = {
       ...input, id: `${requestID}-user`, request_id: requestID, role: 'user', status: 'completed', sources: [], created_at: new Date().toISOString(),
+      is_branch: retry?.is_branch ?? isBranch,
     }
     const assistant: Message = { ...user, id: `${requestID}-assistant`, role: 'assistant', content: '', status: 'streaming', reply_to_id: undefined }
     const messages = retry
       ? this.snapshot.messages.map(item => item.request_id === requestID && item.role === 'assistant' ? { ...assistant, id: item.id, created_at: item.created_at } : item)
       : [...this.snapshot.messages, user, assistant]
-    this.publish({ messages, activeRequest: requestID, companionState: 'thinking', error: '', emptySourcesFor: null })
+    this.publish({ messages, activeRequest: requestID, companionState: 'thinking', error: '', errorStepID: undefined, emptySourcesFor: null })
     void this.receive(input, requestID, controller, onRestCommitted)
     return requestID
   }
@@ -137,7 +139,7 @@ export class LearningConversation {
       })
     } catch (cause) {
       if (!current()) return
-      updateAssistant(item => ({ ...item, status: 'failed' }), { companionState: 'encouraging' })
+      updateAssistant(item => ({ ...item, status: 'failed' }), { companionState: 'encouraging', errorStepID: input.step_id })
       if (controller.signal.aborted) this.publish({ error: '这一轮已暂停，可以继续提问或重试。' })
       else await this.reportError(cause, current)
       if (current()) await this.reconcile(requestID, current, onRestCommitted)

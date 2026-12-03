@@ -77,3 +77,4 @@
   .path-version > ol > li { align-items: flex-start; flex-direction: column; gap: 10px; }
   .path-version-review { align-self: flex-end; }
 }
+.path-milestones { padding: 2px 14px 9px; border-inline-start: 2px solid var(--line); }

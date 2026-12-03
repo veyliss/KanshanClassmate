@@ -1,11 +1,15 @@
 export type CompanionState = 'idle' | 'happy' | 'thinking' | 'encouraging' | 'sleepy' | 'curious'
-export type Step = { id: string; title: string; description: string; completed: boolean }
-export type Goal = { id: string; title: string; status: string; conversation_id: string; path_version: number; steps: Step[] }
+export type Step = { id: string; title: string; description: string; completed: boolean; branch_count?: number }
+export type StageDraft = { title: string; description: string }
+export type Goal = { id: string; title: string; status: string; conversation_id: string; path_version: number; steps: Step[]; pending_milestones?: StageDraft[] }
 export type PathVersion = { version: number; reason: string; feedback: string; created_at: string; steps: Step[] }
 export type PathAdjustment = {
   id: string; base_version: number; feedback: string; reason: string; kept_steps: Step[]
-  replacement_steps: { title: string; description: string }[]
+  replacement_steps: StageDraft[]; mode?: 'adjust' | 'extend'
 }
+export type Branch = { id: string; parent_id: string; title: string; source_id?: string; branch_count: number }
+export type BranchLocation = Branch & { ancestors: { id: string; title: string }[] }
+export type BranchInput = { question: string } | { source_id: string }
 export type Completion = { goal_id: string; step_id: string; xp_awarded: number; completed_at: string }
 export type Home = { goals: Goal[]; current_goal_id: string | null; current_step_id: string | null; total_xp: number; recent_records: Completion[] }
 export type Source = { id: string; title: string; excerpt: string; url: string; provider: 'zhihu'; knowledge_base?: string }
@@ -13,7 +17,7 @@ export type ZhihuQuestion = { id: string; title: string; url: string }
 export type ZhihuAnswer = { id: string; excerpt: string; url: string }
 export type ZhihuAnswerPage = { answers: ZhihuAnswer[]; next_offset: number | null }
 export type ReplyInput = { content: string; step_id?: string; reply_to_id?: string }
-export type Message = ReplyInput & { id: string; request_id: string; role: 'user' | 'assistant'; status: 'streaming' | 'completed' | 'failed'; companion_state?: CompanionState; sources: Source[]; created_at: string }
+export type Message = ReplyInput & { id: string; request_id: string; role: 'user' | 'assistant'; status: 'streaming' | 'completed' | 'failed'; companion_state?: CompanionState; sources: Source[]; created_at: string; is_branch?: boolean }
 export type Memory = { id: string; kind: 'preference' | 'learning'; content: string; updated_at: string }
 export type KnowledgeCardSummary = { id: string; message_id: string; goal_id: string; step_id?: string; title: string; excerpt: string; created_at: string }
 export type KnowledgeCard = KnowledgeCardSummary & { content: string; sources: Source[] }
@@ -56,6 +60,25 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 export async function listPathVersions(goalID: string, signal?: AbortSignal) {
   const result = await api<{ versions: PathVersion[] }>(`/goals/${encodeURIComponent(goalID)}/path-versions`, { signal })
   return result.versions
+}
+
+function branchesPath(goalID: string, parentID: string) {
+  return `/goals/${encodeURIComponent(goalID)}/steps/${encodeURIComponent(parentID)}/branches`
+}
+
+export async function listBranches(goalID: string, parentID: string, signal?: AbortSignal) {
+  const result = await api<{ branches: Branch[] }>(branchesPath(goalID, parentID), { signal })
+  return result.branches
+}
+
+export function getBranch(goalID: string, id: string, signal?: AbortSignal) {
+  return api<BranchLocation>(`/goals/${encodeURIComponent(goalID)}/branches/${encodeURIComponent(id)}`, { signal })
+}
+
+export function createBranch(goalID: string, parentID: string, input: BranchInput, key: string, signal: AbortSignal) {
+  return api<BranchLocation>(branchesPath(goalID, parentID), {
+    method: 'POST', body: JSON.stringify(input), signal, headers: { 'Idempotency-Key': key },
+  })
 }
 
 export async function listZhihuQuestions(goalID: string, stepID: string, signal: AbortSignal) {

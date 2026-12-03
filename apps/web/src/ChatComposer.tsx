@@ -23,6 +23,8 @@ type Props = {
   onSend: () => void
   onPause: () => void
   onRemoveReference: () => void
+  onOpenBranch: () => void
+  openingBranch: boolean
 }
 
 function fitInput(field: HTMLTextAreaElement) {
@@ -32,6 +34,7 @@ function fitInput(field: HTMLTextAreaElement) {
 
 export function ChatComposer({
   inputRef, draft, loading, streaming, recovering, replyReference, onChange, onPrefill, onSend, onPause, onRemoveReference,
+  onOpenBranch, openingBranch,
 }: Props) {
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
@@ -92,6 +95,9 @@ export function ChatComposer({
                 onPrefill(prompt.text)
               }}><Icon name={prompt.icon} size={16} />{prompt.label}</button>
             ))}
+            <button type="button" disabled={!draft.trim() || streaming || openingBranch} onClick={() => { setOpen(false); onOpenBranch() }}>
+              <Icon name="route" size={16} />开个分支
+            </button>
           </div>
         </div>
         <label className="visually-hidden" htmlFor="message">向看山提问</label>
@@ -100,7 +106,7 @@ export function ChatComposer({
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault()
-              if (!streaming) onSend()
+              if (!streaming && !openingBranch) onSend()
             }
           }}
         />
@@ -110,7 +116,7 @@ export function ChatComposer({
             <span aria-hidden="true" />
           </button>
         ) : (
-          <button type="submit" className="learning-space-send" aria-label="发送" title="发送" disabled={!draft.trim() || loading}>
+          <button type="submit" className="learning-space-send" aria-label="发送" title="发送" disabled={!draft.trim() || loading || openingBranch}>
             <Icon name="arrowUp" size={21} />
           </button>
         )}

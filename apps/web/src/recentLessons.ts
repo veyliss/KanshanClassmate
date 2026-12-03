@@ -1,6 +1,6 @@
 import type { Goal } from './api'
 
-export type RecentLesson = { stepID: string; title: string; version: number | null }
+export type RecentLesson = { stepID: string; title: string; version: number | null; branchID?: string; stageTitle?: string }
 export const recentLessonsKey = 'kanshan.recent-lessons'
 
 export function studyStorageKey(userID: string, name: string) {
@@ -9,6 +9,7 @@ export function studyStorageKey(userID: string, name: string) {
 
 function isRecentLesson(lesson: RecentLesson | null | undefined): lesson is RecentLesson {
   return typeof lesson?.stepID === 'string' && typeof lesson.title === 'string' &&
+    (lesson.branchID === undefined || typeof lesson.branchID === 'string') &&
     (lesson.version === null || Number.isSafeInteger(lesson.version) && lesson.version > 0)
 }
 
@@ -55,6 +56,7 @@ export function saveRecentLesson(userID: string, goal: Goal, lesson: RecentLesso
 export function recentLessonFor(goal: Goal, recentLessons: ReadonlyMap<string, RecentLesson>) {
   const lesson = recentLessons.get(goal.conversation_id)
   if (!lesson) return null
+  if (lesson.branchID) return lesson
   if (lesson.version !== null) return lesson.version <= goal.path_version ? lesson : null
   const step = goal.steps.find(item => item.id === lesson.stepID)
   return step ? { ...lesson, title: step.title } : null

@@ -119,7 +119,9 @@ function previewExcerpt(value: string) {
   return value.replace(/^ {0,3}#{1,6}[ \t]+/gm, '').replace(/(\*\*|__)([^\n]*?)\1/g, '$2').trim()
 }
 
-export function KnowledgeCards({ goal, state, onUnauthorized }: { goal: Goal; state: CardState; onUnauthorized: Unauthorized }) {
+export function KnowledgeCards({ goal, branch, state, onUnauthorized }: {
+  goal: Goal; branch?: { id: string; title: string }; state: CardState; onUnauthorized: Unauthorized
+}) {
   const [detail, setDetail] = useState<KnowledgeCard | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<{ id: string; text: string } | null>(null)
@@ -130,7 +132,8 @@ export function KnowledgeCards({ goal, state, onUnauthorized }: { goal: Goal; st
   const index = useRef<HTMLElement>(null)
   const cancelDelete = useRef<HTMLButtonElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
-  const selected = state.cards.find(card => card.id === state.selectedID)
+  const cards = branch ? state.cards.filter(card => card.step_id === branch.id) : state.cards
+  const selected = cards.find(card => card.id === state.selectedID)
   const currentDetail = detail?.id === state.selectedID ? detail : null
 
   useEffect(() => {
@@ -191,16 +194,16 @@ export function KnowledgeCards({ goal, state, onUnauthorized }: { goal: Goal; st
       onCancel={event => { event.preventDefault(); state.close() }} onClose={state.close}
       onClick={event => { if (event.target === dialog.current) state.close() }}>
       <header className="knowledge-cards-heading">
-        <div><h2 id="knowledge-cards-title">知识卡片</h2><p>{goal.title}</p></div>
+        <div><h2 id="knowledge-cards-title">知识卡片</h2><p>{branch?.title ?? goal.title}</p></div>
         <button type="button" className="knowledge-cards-close" autoFocus aria-label="关闭知识卡片" onClick={state.close}><Icon name="x" size={20} /></button>
       </header>
       <div className="knowledge-cards-pages" data-reading={!!state.selectedID}>
-        <section ref={index} className="knowledge-cards-index" aria-label="当前目标的知识卡片索引" tabIndex={-1}>
-          <div className="knowledge-cards-index-heading"><span>{state.cards.length} 张卡片</span><button type="button" onClick={() => void state.refresh()} disabled={state.loading}>刷新索引</button></div>
+        <section ref={index} className="knowledge-cards-index" aria-label={branch ? '当前分支的知识卡片索引' : '当前目标的知识卡片索引'} tabIndex={-1}>
+          <div className="knowledge-cards-index-heading"><span>{cards.length} 张卡片</span><button type="button" onClick={() => void state.refresh()} disabled={state.loading}>刷新索引</button></div>
           {state.listError && <div className="knowledge-cards-error" role="alert"><p>{state.listError}</p><button type="button" onClick={() => void state.refresh()}>重新读取</button></div>}
           {state.loading && <p className="knowledge-cards-status" role="status">正在读取卡片…</p>}
-          {!state.loading && !state.listError && !state.cards.length && <div className="knowledge-cards-empty"><h3>还没有知识卡片</h3><p>在看山的回复旁点击「保存为知识卡片」，把讲解和原文出处留在这里。</p></div>}
-          <ul>{state.cards.map(card => <li key={card.id}>
+          {!state.loading && !state.listError && !cards.length && <div className="knowledge-cards-empty"><h3>还没有知识卡片</h3><p>在看山的回复旁点击「保存为知识卡片」，把讲解和原文出处留在这里。</p></div>}
+          <ul>{cards.map(card => <li key={card.id}>
             <button type="button" className="knowledge-cards-item" data-card-id={card.id} aria-current={state.selectedID === card.id ? 'true' : undefined}
               disabled={state.mutation?.kind === 'delete'} onClick={() => state.select(card.id)}>
               <strong>{card.title}</strong><span className="knowledge-cards-excerpt">{previewExcerpt(card.excerpt)}</span>
