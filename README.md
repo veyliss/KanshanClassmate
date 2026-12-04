@@ -21,7 +21,7 @@ npm run dev:web
 
 打开 [本地学习空间](http://127.0.0.1:5173) 创建学习目标。可以单独访问 [API 健康检查](http://127.0.0.1:18080/api/v1/health)，成功结果为 `{"status":"ok"}`。会话与历史可直接读取，规划和教学需要模型配置。
 
-要体验桌面伙伴，在 Web 与 API 运行时另开终端执行 `npm run dev:desktop`。点击角色展开或收起快捷面板，拖动角色脚下的圆点手柄移动桌宠。使用 Compose 的 Web 时执行 `DESKTOP_WEB_URL=http://127.0.0.1:8088 npm run dev:desktop`。首次启动 Electron 时需要下载对应平台的运行时。
+要体验桌面伙伴，在 Web 与 API 运行时另开终端执行 `npm run dev:desktop`。点击角色展开或收起快捷面板，按住角色拖动即可移动桌宠。使用 Compose 的 Web 时执行 `DESKTOP_WEB_URL=http://127.0.0.1:8088 npm run dev:desktop`。首次启动 Electron 时需要下载对应平台的运行时。
 
 | 配置 | 默认值 | 作用 |
 | --- | --- | --- |

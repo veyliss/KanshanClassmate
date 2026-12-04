@@ -22,6 +22,7 @@ let panelRevision = 0
 let panelOffset
 let panelInteractive = false
 let petMoveTimer
+let petDrag
 let petWalk
 let tray
 let savedPetPosition
@@ -32,6 +33,7 @@ let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 const petPanelName = 'kanshan-pet-panel'
 const petCalloutName = 'kanshan-pet-callout'
+const petSize = 110
 const petPanelSize = { width: 336, height: 368 }
 const walkFrameTime = 1000 / 60
 const webPreferences = {
@@ -186,7 +188,10 @@ function arrangePet(expanded, fitToScreen = false) {
   let figure = figureOnScreen()
   const area = screen.getDisplayMatching(figure).workArea
   const detachedCallout = petLayout.detachedCallout
-  if (detachedCallout) figure.height = Math.min(136, area.height)
+  if (detachedCallout) {
+    const size = Math.min(petSize, area.width, area.height)
+    figure = { ...figure, width: size, height: size }
+  }
   if (fitToScreen) figure = fitPetIntoWorkArea(figure, area)
 
   const compact = calloutBounds(figure, area, false)
@@ -278,6 +283,32 @@ function movePetFigure(point) {
   followPetPanel()
 }
 
+function beginPetDrag(x, y) {
+  if (petWalk || !Number.isFinite(x) || !Number.isFinite(y)) return
+  clearTimeout(petMoveTimer)
+  petMoveTimer = undefined
+  const { width, height } = figureOnScreen()
+  petDrag = { x: Math.round(clamp(x, 0, 1) * width), y: Math.round(clamp(y, 0, 1) * height), moved: false }
+}
+
+function movePetDrag() {
+  const drag = petDrag
+  if (!drag) return
+  drag.moved = true
+  // Electron reports the pointer and window position in the same screen coordinates.
+  const cursor = screen.getCursorScreenPoint()
+  movePetFigure({ x: cursor.x - drag.x, y: cursor.y - drag.y })
+}
+
+function endPetDrag(released = false) {
+  if (released && petDrag?.moved) movePetDrag()
+  const moved = petDrag?.moved
+  petDrag = undefined
+  if (!moved) return
+  arrangePet(petLayout.expanded, true)
+  savePetPosition()
+}
+
 function stepPetWalk(walk, now = performance.now()) {
   // Limit catch-up to two frames so a stalled main thread does not skip across the screen.
   walk.elapsed += Math.min(now - walk.lastFrameAt, 2 * walkFrameTime)
@@ -302,7 +333,7 @@ function stepPetWalk(walk, now = performance.now()) {
 }
 
 function startPetWalk(automatic) {
-  if (quitting || petHidden || petWalk || (automatic && (petLayout.expanded || petMoveTimer))) return
+  if (quitting || petHidden || petWalk || petDrag || (automatic && (petLayout.expanded || petMoveTimer))) return
   clearTimeout(petMoveTimer)
   petMoveTimer = undefined
   arrangePet(false, true)
@@ -366,7 +397,7 @@ function savePetPosition() {
 function fitAfterDisplayChange(display) {
   if (quitting || !pet || pet.isDestroyed()) return
   finishWalkAfterDisplayChange(display)
-  if (petWalk) return
+  if (petWalk || petDrag) return
   arrangePet(petLayout.expanded, true)
   savePetPosition()
 }
@@ -393,6 +424,7 @@ function createTray() {
 function hidePet() {
   if (!pet || pet.isDestroyed() || petHidden) return
   petHidden = true
+  petDrag = undefined
   finishPetWalk()
   arrangePet(false, true)
   savePetPosition()
@@ -415,23 +447,23 @@ function openPet() {
   petHidden = false
   const display = screen.getAllDisplays().find(candidate => candidate.id === savedPetPosition?.displayID) ?? screen.getPrimaryDisplay()
   const area = display.workArea
-  const width = Math.min(110, area.width)
-  const height = Math.min(128, area.height)
-  const position = savedPetPosition ? fitPetIntoWorkArea({ ...savedPetPosition, width, height: Math.min(136, area.height) }, area) : {
-    x: Math.max(area.x, area.x + area.width - width - 24),
-    y: Math.max(area.y, area.y + area.height - height - 24),
+  const size = Math.min(petSize, area.width, area.height)
+  const position = savedPetPosition ? fitPetIntoWorkArea({ ...savedPetPosition, width: size, height: size }, area) : {
+    x: Math.max(area.x, area.x + area.width - size - 24),
+    y: Math.max(area.y, area.y + area.height - size - 24),
   }
-  petLayout = { expanded: false, figure: { x: 0, y: 0, width, height } }
+  petLayout = { expanded: false, figure: { x: 0, y: 0, width: size, height: size } }
   pet = makeWindow({
-    title: '桌宠', width, height,
+    title: '桌宠', width: size, height: size,
     x: position.x, y: position.y,
-    alwaysOnTop: true, frame: false,
+    alwaysOnTop: true, acceptFirstMouse: true, frame: false,
     transparent: true, backgroundColor: '#00000000', hasShadow: false,
     resizable: false, fullscreenable: false, maximizable: false,
   })
   pet.webContents.on('did-create-window', registerPetPanel)
   pet.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
     if (isMainFrame && !isSameDocument) {
+      endPetDrag()
       finishPetWalk(false)
       destroyPetPanel()
     }
@@ -444,21 +476,25 @@ function openPet() {
   })
   pet.on('move', () => {
     followPetPanel()
-    if (petWalk) return
+    if (petWalk || petDrag) return
     clearTimeout(petMoveTimer)
-    // Let the native drag finish before repositioning the bubble or panel.
+    // Coalesce position changes reported by the window manager.
     petMoveTimer = setTimeout(() => {
       petMoveTimer = undefined
-      if (!petWalk) {
+      if (!petWalk && !petDrag) {
         arrangePet(petLayout.expanded, true)
         savePetPosition()
       }
     }, 180)
   })
-  pet.on('blur', collapsePetOnBlur)
+  pet.on('blur', () => {
+    endPetDrag()
+    collapsePetOnBlur()
+  })
   pet.on('closed', () => {
     clearTimeout(petMoveTimer)
     petMoveTimer = undefined
+    petDrag = undefined
     finishPetWalk(false)
     pet = undefined
     destroyPetPanel()
@@ -527,6 +563,12 @@ app.whenReady().then(() => {
       return
     }
     arrangePet(expanded)
+  })
+  ipcMain.on('pet:drag', (event, request) => {
+    if (!fromWindow(event, pet) || petHidden || quitting) return
+    if (request?.phase === 'start') beginPetDrag(request.x, request.y)
+    else if (request?.phase === 'move') movePetDrag()
+    else if (request?.phase === 'end' || request?.phase === 'cancel') endPetDrag(request.phase === 'end')
   })
   ipcMain.on('pet:start-walk', (event, automatic) => { if (fromWindow(event, pet)) startPetWalk(automatic === true) })
   ipcMain.on('pet:return-from-walk', (event, immediately) => {

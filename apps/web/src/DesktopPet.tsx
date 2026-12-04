@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import type { PointerEvent, ReactNode } from 'react'
+import type { MouseEvent, PointerEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { errorMessage, getSessionRevision, readSessionResource, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
@@ -36,7 +36,9 @@ type PetGesture = GesturePlayback & { automatic: boolean }
 type PanelView = 'study' | 'play' | 'search' | 'focus' | 'wardrobe' | 'review' | 'breathing' | 'walk-settings'
 type WalkPhase = 'stopped' | 'walking' | 'looking' | 'returning'
 type SearchReading = { id: number; top: number; block?: { index: number; offset: number } }
+type PetDrag = { phase: 'start'; x: number; y: number } | { phase: 'move' | 'end' | 'cancel' }
 
+const dragThreshold = 5
 const interactions = ['wave', 'peek', 'hop', 'nod'] as const
 const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', nod: '点点头。', wake: '醒来啦。', pat: '被摸摸头啦。', highFive: '击掌！' }
 const idleCaptions = [
@@ -58,6 +60,7 @@ declare global {
   interface Window {
     kanshanDesktop?: {
       expandPet(expanded: boolean): void
+      dragPet?(request: PetDrag): void
       detachedPetCallout?: boolean
       showPetPanel?(revision: number): void
       startPetWalk?(automatic?: boolean): void
@@ -106,6 +109,7 @@ export function DesktopPet() {
   const [walkPreferences, setWalkPreferences] = useState(readAutoWalkPreferences)
   const [walkSaveFailed, setWalkSaveFailed] = useState(false)
   const [walkPhase, setWalkPhase] = useState<WalkPhase>('stopped')
+  const [dragging, setDragging] = useState(false)
   const walking = walkPhase !== 'stopped'
   const [state, setState] = useState<CompanionState>('idle')
   const [idleCaptionIndex, setIdleCaptionIndex] = useState(0)
@@ -119,6 +123,8 @@ export function DesktopPet() {
   const [retry, setRetry] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const toggleButton = useRef<HTMLButtonElement>(null)
+  const petPointer = useRef<{ id: number; x: number; y: number } | undefined>(undefined)
+  const suppressDragClick = useRef(false)
   const panelElement = useRef<HTMLElement>(null)
   const panelBody = useRef<HTMLDivElement>(null)
   const walkSprite = useRef<HTMLSpanElement | null>(null)
@@ -193,7 +199,7 @@ export function DesktopPet() {
   }, [playGesture])
 
   const playIdleInteraction = useEffectEvent(() => {
-    if (!idleMotionReady || document.hidden) return
+    if (!idleMotionReady || document.hidden || petPointer.current) return
     const gesturesBeforeWalk = autoWalkFrequencies[walkPreferences.frequency].gestures
     const canWalk = companion.settingsCurrent && !receipt && search.result?.status !== 'loading' &&
       reviewRemaining === 0 && !toggleButton.current?.matches(':hover')
@@ -513,6 +519,54 @@ export function DesktopPet() {
     headHovered.current = false
   }
 
+  const releasePetPointer = useCallback((released: boolean) => {
+    const pointer = petPointer.current
+    if (!pointer) return
+    petPointer.current = undefined
+    desktop?.dragPet?.({ phase: released ? 'end' : 'cancel' })
+    setDragging(false)
+    const button = toggleButton.current
+    if (button?.hasPointerCapture(pointer.id)) button.releasePointerCapture(pointer.id)
+  }, [desktop])
+
+  useEffect(() => {
+    const cancel = () => releasePetPointer(false)
+    window.addEventListener('blur', cancel)
+    return () => window.removeEventListener('blur', cancel)
+  }, [releasePetPointer])
+
+  function beginPetPointer(event: PointerEvent<HTMLButtonElement>) {
+    leaveHead()
+    if (!event.isPrimary || event.button !== 0) return
+    suppressDragClick.current = false
+    if (!desktop?.dragPet || walking || event.pointerType !== 'mouse' || event.ctrlKey) return
+
+    const button = event.currentTarget
+    const bounds = button.getBoundingClientRect()
+    button.setPointerCapture(event.pointerId)
+    petPointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
+    desktop.dragPet({ phase: 'start', x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height })
+  }
+
+  function movePetPointer(event: PointerEvent<HTMLButtonElement>) {
+    const pointer = petPointer.current
+    if (!pointer) {
+      trackHead(event)
+      return
+    }
+    if (event.pointerId !== pointer.id) return
+    if (!suppressDragClick.current) {
+      if (Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) < dragThreshold) return
+      suppressDragClick.current = true
+      setDragging(true)
+    }
+    desktop?.dragPet?.({ phase: 'move' })
+  }
+
+  function finishPetPointer(event: PointerEvent<HTMLButtonElement>) {
+    if (event.pointerId === petPointer.current?.id) releasePetPointer(event.type === 'pointerup')
+  }
+
   function trackHead(event: PointerEvent<HTMLButtonElement>) {
     const bounds = event.currentTarget.getBoundingClientRect()
     const x = (event.clientX - bounds.left) / bounds.width
@@ -526,8 +580,9 @@ export function DesktopPet() {
     patTimer.current = setTimeout(() => playGesture('pat', true), 650)
   }
 
-  function togglePanel() {
+  function togglePanel(event: MouseEvent<HTMLButtonElement>) {
     leaveHead()
+    if (event.detail !== 0 && suppressDragClick.current) return
     if (walking) { desktop?.returnFromWalk?.(); return }
     if (!expanded) {
       if (displayState === 'sleepy') setPanelView('study')
@@ -636,7 +691,6 @@ export function DesktopPet() {
   return (
     <main className="desk-pet" data-state={displayState} data-walking={walking || undefined} data-placement={layout?.placement ?? 'above'}
       data-breathing={breathingActive ? breathing.breath : undefined}
-      data-detached-callout={layout?.detachedCallout || undefined}
       data-native-layout={hasNativeLayout || undefined} data-layout-pending={hasNativeLayout && !layout ? true : undefined}
       onPointerDown={event => {
         const target = event.target as Node
@@ -650,13 +704,15 @@ export function DesktopPet() {
       }}>
       <div className="pet-figure" style={figureStyle}>
         <button type="button" className="pet-toggle" ref={toggleButton}
+          data-draggable={desktop?.dragPet && !walking ? true : undefined} data-dragging={dragging || undefined}
           aria-label={walkPhase === 'returning' ? '正在返回' : walking ? '结束散步并返回' : expanded ? '收起快捷面板' : panelPrompt} aria-expanded={expanded}
           aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={togglePanel}
-          onPointerMove={trackHead} onPointerLeave={leaveHead} onPointerDown={leaveHead}
+          onPointerDown={beginPetPointer} onPointerMove={movePetPointer} onPointerLeave={leaveHead}
+          onPointerUp={finishPetPointer} onPointerCancel={finishPetPointer} onLostPointerCapture={finishPetPointer}
           onContextMenu={event => {
             event.preventDefault()
             leaveHead()
-            if (walking) return
+            if (walking || petPointer.current) return
             selectPanelView('play')
             if (!expanded) setPanelOpen(true)
           }}>
@@ -667,7 +723,6 @@ export function DesktopPet() {
               onGestureFallback={showGestureFallback} onReturnToIdle={returnToIdle} />
           )}
         </button>
-        {desktop && <div className="pet-grip" title="拖动这里移动桌宠" aria-hidden="true" />}
       </div>
       {renderCallout(expanded ? (
           <section className="pet-panel" id="pet-panel" ref={panelElement} aria-label="桌宠快捷面板"
