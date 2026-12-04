@@ -34,6 +34,8 @@ type Props = {
   onOpenAncestor: (id: string, sourceID?: string) => void
   onBranchCreated: (branch: BranchLocation) => void
   onOpenNoteOrigin: (origin: NoteOrigin) => void
+  selectedConclusionID: string | null
+  onConclusionSaved: (id: string) => void
   noteLocation?: NoteLocation
   onOpenNote: (location: NoteLocation) => void
   onNoteLocationHandled: () => void
@@ -82,7 +84,7 @@ export function Learn({
   conversationSession, readingPositions, onOpenPartner, headerLeading, goalContext, onOpenPath, focusVersion, goal, step, onState,
   onUnauthorized, completing, completed, onComplete, nextStage, promptRequest, reviewID, onExitReview, onRestCommitted,
   historicalVersion, retired, branch, focusMessageID, onOpenBranch, onOpenAncestor, onBranchCreated, onOpenNoteOrigin,
-  noteLocation, onOpenNote, onNoteLocationHandled,
+  selectedConclusionID, onConclusionSaved, noteLocation, onOpenNote, onNoteLocationHandled,
 }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const { messages, loading, activeRequest, recovering, error, errorStepID, emptySourcesFor, companionState } =
@@ -121,7 +123,7 @@ export function Learn({
   const entrance = useRef<{ request: string; scope: string; question: boolean } | null>(null)
   const appliedPrompt = useRef<number | null>(null)
   const lastSuggestion = useRef('')
-  const focusHandled = useRef(window.kanshanDesktop ? -1 : 0)
+  const focusHandled = useRef(focusMessageID ? focusVersion : window.kanshanDesktop ? -1 : 0)
 
   useEffect(() => { void conversationSession.load() }, [conversationSession])
 
@@ -143,6 +145,7 @@ export function Learn({
     setPrefillError('')
     setBranchError('')
     setOpeningBranch(false)
+    setConclusionDraftScope(undefined)
     branchAttempt.current = null
     return () => {
       branchRequest.current?.abort()
@@ -223,8 +226,8 @@ export function Learn({
 
   useLayoutEffect(() => {
     if (!focusMessageID) { lastFocus.current = undefined; return }
-    if (lastFocus.current !== focusMessageID && focusOriginalMessage(focusMessageID)) lastFocus.current = focusMessageID
-  }, [focusMessageID, messages, readingScope])
+    if (!loading && lastFocus.current !== focusMessageID && focusOriginalMessage(focusMessageID)) lastFocus.current = focusMessageID
+  }, [focusMessageID, messages, readingScope, loading])
 
   // Only the locally submitted turn gets an entrance. Its DOM identity survives SSE metadata and retries.
   useLayoutEffect(() => {
@@ -410,8 +413,9 @@ export function Learn({
       onOpenNote({ rootID: origin.root_id, nodeID: origin.node_id, excerptID: origin.excerpt_id })
       return
     }
-    if (!origin.node_id || origin.node_id === nodeID) {
-      if (!origin.node_id && !branch) filterConversation(true)
+    const messageNodeID = origin.message_node_id ?? origin.node_id
+    if (!messageNodeID || messageNodeID === nodeID) {
+      if (!messageNodeID && !branch) filterConversation(true)
       const messageID = origin.message_id
       if (messageID) requestAnimationFrame(() => focusOriginalMessage(messageID))
       return
@@ -499,7 +503,8 @@ export function Learn({
         </div>
         {historicalVersion !== undefined && <p className="learning-space-history-note">历史路径 · 第 {historicalVersion} 版</p>}
         {!branch && <StageConclusionSummary key={readingScope} goalID={goal.id} stepID={step.id} revision={conclusionsRevision}
-          disabled={streaming || loading || recovering} onContinue={continueFromConclusion} onUnauthorized={onUnauthorized}
+          selectedID={selectedConclusionID} disabled={streaming || loading || recovering}
+          onContinue={continueFromConclusion} onUnauthorized={onUnauthorized}
           onOrigin={item => onOpenNoteOrigin(item.origin)} />}
         {!branch && <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
           {titleClipped && <strong>{stage}</strong>}
@@ -630,9 +635,10 @@ export function Learn({
         onContinueConclusion={streaming || loading || recovering ? undefined : continueFromConclusion} />
       {branch && conclusionDraftScope === readingScope && <ConclusionDraftDialog key={readingScope} goalID={goal.id}
         branchID={branch.id} branchTitle={branch.title} onUnauthorized={onUnauthorized}
-        onClose={() => setConclusionDraftScope(undefined)} onSaved={() => {
+        onClose={() => setConclusionDraftScope(undefined)} onSaved={saved => {
           setConclusionDraftScope(undefined)
-          visitAncestor(step.id)
+          if (conversation.current) rememberReading(conversation.current)
+          onConclusionSaved(saved.id)
         }} />}
     </section>
   )

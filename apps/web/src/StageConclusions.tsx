@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { api, errorMessage, type ConclusionDetails, type ConclusionDraft, type StageConclusion } from './api'
+import { api, errorMessage, type ConclusionDetails, type ConclusionDraft, type LearningNote, type StageConclusion } from './api'
 import { Icon } from './Icon'
 import { Sources } from './Sources'
 import './stage-conclusions.css'
@@ -10,13 +10,22 @@ const statusLabels: Record<ConclusionDetails['status'], string> = { resolved: '�
 const textLimit = 800
 const nextLimit = 280
 
-function conclusionPath(goalID: string, stepID: string) {
-  return `/goals/${encodeURIComponent(goalID)}/steps/${encodeURIComponent(stepID)}/note/conclusions`
+function notePath(goalID: string, stepID: string) {
+  return `/goals/${encodeURIComponent(goalID)}/steps/${encodeURIComponent(stepID)}/note`
 }
 
-export function StageConclusionSummary({ goalID, stepID, revision, disabled, onUnauthorized, onContinue, onOrigin }: {
+async function readStageConclusion(path: string, selectedID: string | null, signal: AbortSignal): Promise<StageConclusion | null> {
+  if (!selectedID) return api<StageConclusion | null>(path + '/conclusions/latest', { signal })
+  const note = await api<LearningNote>(path, { signal })
+  // A confirmation can return an existing entry while the stage has a newer one.
+  const conclusions = note.excerpts.filter((item): item is StageConclusion => !!item.conclusion)
+  return conclusions.find(item => item.id === selectedID) ?? conclusions.at(-1) ?? null
+}
+
+export function StageConclusionSummary({ goalID, stepID, selectedID, revision, disabled, onUnauthorized, onContinue, onOrigin }: {
   goalID: string
   stepID: string
+  selectedID: string | null
   revision: number
   disabled: boolean
   onUnauthorized: Unauthorized
@@ -26,12 +35,12 @@ export function StageConclusionSummary({ goalID, stepID, revision, disabled, onU
   const [item, setItem] = useState<StageConclusion | null>(null)
   const [loadingError, setLoadingError] = useState('')
   const [retry, setRetry] = useState(0)
-  const path = conclusionPath(goalID, stepID)
+  const path = notePath(goalID, stepID)
   useEffect(() => {
     const request = new AbortController()
     setItem(null)
     setLoadingError('')
-    void api<StageConclusion | null>(path + '/latest', { signal: request.signal }).then(result => {
+    void readStageConclusion(path, selectedID, request.signal).then(result => {
       if (!request.signal.aborted) setItem(result)
     }).catch(async cause => {
       if (request.signal.aborted) return
@@ -40,7 +49,7 @@ export function StageConclusionSummary({ goalID, stepID, revision, disabled, onU
       }
     })
     return () => request.abort()
-  }, [path, revision, retry, onUnauthorized])
+  }, [path, selectedID, revision, retry, onUnauthorized])
 
   if (loadingError) return <div className="stage-conclusion stage-conclusion-error" role="alert">
     <span>{loadingError}</span><button type="button" className="learning-note-link" onClick={() => setRetry(value => value + 1)}>重新读取结论</button>
@@ -68,9 +77,9 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
   branchTitle: string
   onUnauthorized: Unauthorized
   onClose: () => void
-  onSaved: () => void
+  onSaved: (saved: StageConclusion) => void
 }) {
-  const path = conclusionPath(goalID, branchID)
+  const path = notePath(goalID, branchID) + '/conclusions'
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const [draft, setDraft] = useState<ConclusionDraft>()
@@ -94,7 +103,7 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
           setSelected(result.sources.map(source => source.id))
         }
       } else if (draft) {
-        await api<StageConclusion>(path, {
+        const saved = await api<StageConclusion>(path, {
           method: 'POST', signal: controller.signal,
           body: JSON.stringify({
             text: draft.text, next_step: draft.next_step, status: draft.status,
@@ -103,7 +112,7 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
         })
         if (!controller.signal.aborted) {
           dialog.current?.close()
-          onSaved()
+          onSaved(saved)
         }
       }
     } catch (cause) {

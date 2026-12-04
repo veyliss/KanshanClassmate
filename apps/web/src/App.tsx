@@ -49,7 +49,7 @@ function readPending(): { title: string; key: string } | null {
   }
 }
 
-function savedSelection(key: 'goalID' | 'roadmapGoalID' | 'stepID' | 'branchID'): string | null {
+function savedSelection(key: 'goalID' | 'roadmapGoalID' | 'stepID' | 'branchID' | 'conclusionID'): string | null {
   const value = history.state?.kanshan?.[key]
   return typeof value === 'string' ? value : null
 }
@@ -74,6 +74,7 @@ export function App() {
   const [stepID, setStepID] = useState(() => savedSelection('stepID'))
   const [selectedVersion, setSelectedVersion] = useState(savedPathVersion)
   const [selectedBranchID, setSelectedBranchID] = useState(() => savedSelection('branchID'))
+  const [selectedConclusionID, setSelectedConclusionID] = useState(() => savedSelection('conclusionID'))
   const [branchResult, setBranchResult] = useState<BranchResult | null>(null)
   const [focusMessageID, setFocusMessageID] = useState<string>()
   const [noteLocation, setNoteLocation] = useState<NoteLocation>()
@@ -170,6 +171,7 @@ export function App() {
     setStepID(null)
     setSelectedVersion(null)
     setSelectedBranchID(null)
+    setSelectedConclusionID(null)
     setBranchResult(null)
     setFocusMessageID(undefined)
     setNoteLocation(undefined)
@@ -194,7 +196,7 @@ export function App() {
         if (key.startsWith('kanshan.draft.')) sessionStorage.removeItem(key)
       }
     } catch { /* Recovery also works when draft storage is unavailable. */ }
-    history.replaceState({ ...history.state, kanshan: { goalID: null, roadmapGoalID: null, stepID: null, reviewID: null, pathVersion: null, branchID: null } }, '')
+    history.replaceState({ ...history.state, kanshan: { goalID: null, roadmapGoalID: null, stepID: null, reviewID: null, pathVersion: null, branchID: null, conclusionID: null } }, '')
     navigate('home')
     setNotice('正在重新建立本次访问…')
     setLoading(true)
@@ -210,6 +212,7 @@ export function App() {
       setStepID(savedSelection('stepID'))
       setSelectedVersion(savedPathVersion())
       setSelectedBranchID(savedSelection('branchID'))
+      setSelectedConclusionID(savedSelection('conclusionID'))
       setFocusMessageID(undefined)
       setNoteLocation(undefined)
       setHistoricalLesson(null)
@@ -232,9 +235,9 @@ export function App() {
     if (!home) return
     history.replaceState({ ...history.state, kanshan: {
       goalID: goal?.id ?? null, roadmapGoalID, stepID: learningStepID, reviewID: view === 'learn' ? reviewID : null,
-      pathVersion, branchID,
+      pathVersion, branchID, conclusionID: view === 'learn' && !branchID ? selectedConclusionID : null,
     } }, '')
-  }, [home, goal?.id, roadmapGoalID, learningStepID, reviewID, pathVersion, branchID, view])
+  }, [home, goal?.id, roadmapGoalID, learningStepID, reviewID, pathVersion, branchID, selectedConclusionID, view])
 
   useEffect(() => {
     if (view !== 'learn' || loading || !goal || !step || !conversationReading || (branchID && !branch)) return
@@ -315,6 +318,7 @@ export function App() {
         setStepID(null)
         setSelectedVersion(null)
         setSelectedBranchID(null)
+        setSelectedConclusionID(null)
         setHistoricalLesson(null)
         setReviewID(null)
       }
@@ -469,6 +473,7 @@ export function App() {
     setStepID(null)
     setSelectedVersion(null)
     setSelectedBranchID(null)
+    setSelectedConclusionID(null)
     setFocusMessageID(undefined)
     setNoteLocation(undefined)
     setHistoricalLesson(null)
@@ -511,8 +516,8 @@ export function App() {
   function openNoteOrigin(origin: NoteOrigin) {
     if (!goal || !origin.root_id) return
     const path = historicalPath?.steps.some(item => item.id === origin.root_id) ? historicalPath : undefined
-    const destination = origin.node_id === origin.root_id ? undefined : origin.node_id
-    openLesson(goal.id, origin.root_id, undefined, path, destination, origin.message_id)
+    const nodeID = origin.message_node_id ?? origin.node_id
+    openLesson(goal.id, origin.root_id, undefined, path, nodeID === origin.root_id ? undefined : nodeID, origin.message_id)
   }
 
   function openNote(location: NoteLocation) {
@@ -627,6 +632,7 @@ export function App() {
     const updated = data.goals.find(item => item.id === id)
     setStepID(updated?.steps.find(item => !item.completed)?.id ?? null)
     setSelectedBranchID(null)
+    setSelectedConclusionID(null)
     setSelectedVersion(null)
     setHistoricalLesson(null)
   }
@@ -669,6 +675,7 @@ export function App() {
       if (requestVersion === navigationVersion.current) {
         if (data) {
           setStepID(null)
+          setSelectedConclusionID(null)
           setSelectedVersion(null)
           setHistoricalLesson(null)
           openRoadmap(created.id)
@@ -829,6 +836,10 @@ export function App() {
                 goal={lessonGoal} step={step} branch={branch} focusMessageID={focusMessageID}
                 onOpenBranch={id => openLesson(lessonGoal.id, step.id, undefined, historicalPath, id)}
                 onOpenAncestor={openBranchAncestor} onBranchCreated={openCreatedBranch} onOpenNoteOrigin={openNoteOrigin}
+                selectedConclusionID={selectedConclusionID} onConclusionSaved={id => {
+                  openBranchAncestor(step.id)
+                  setSelectedConclusionID(id)
+                }}
                 noteLocation={noteLocation} onOpenNote={openNote} onNoteLocationHandled={() => setNoteLocation(undefined)}
                 onState={onLessonState} onUnauthorized={recoverSession}
                 historicalVersion={historicalPath?.version} retired={!!historicalPath && !activeStage}
