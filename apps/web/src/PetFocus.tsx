@@ -85,8 +85,11 @@ export function usePetFocus(resting: boolean) {
   return { phase: timer.phase, remaining, start, pause, reset: () => setTimer({ phase: 'ready' }) }
 }
 
-export function PetFocus({ focus, resting, canStart }: {
-  focus: ReturnType<typeof usePetFocus>; resting: boolean; canStart: boolean
+export function PetFocus({ focus, resting, canStart, startBlockedNote }: {
+  focus: ReturnType<typeof usePetFocus>
+  resting: boolean
+  canStart: boolean
+  startBlockedNote?: string
 }) {
   return <div className="pet-feature">
     <h2>陪学计时</h2>
@@ -107,5 +110,6 @@ export function PetFocus({ focus, resting, canStart }: {
       {focus.phase !== 'ready' && <button type="button" onClick={focus.reset}>重置</button>}
     </div>
     {resting && <p className="pet-feature-note">看山正在休息。醒来后可以继续专注。</p>}
+    {startBlockedNote && <p className="pet-feature-note">{startBlockedNote}</p>}
   </div>
 }

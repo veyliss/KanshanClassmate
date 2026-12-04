@@ -43,7 +43,7 @@ function loadGestureBlob(src: string): Promise<Blob> {
   return pending
 }
 
-export type CompanionGesture = keyof typeof gestureClips | 'hop'
+export type CompanionGesture = keyof typeof gestureClips | 'hop' | 'nod'
 export type GesturePlayback = { kind: CompanionGesture; id: number }
 export const companionCaptions = { idle: '今天也一起学一点。', thinking: '让我想一想…', encouraging: '慢慢来，我们换个方式。', sleepy: '休息一下，下次接着来。', happy: '又向前走了一步！', curious: '发现了一些值得探索的内容。' }
 
@@ -77,10 +77,11 @@ async function readyPose(src: string, fallback: string) {
   } finally { clearTimeout(timeout) }
 }
 
-export function CompanionImage({ state, outfit, gesture, onGestureEnd, onGestureFallback, onReturnToIdle }: {
+export function CompanionImage({ state, outfit, gesture, holdStill, onGestureEnd, onGestureFallback, onReturnToIdle }: {
   state: CompanionState
   outfit?: PetOutfit
   gesture?: GesturePlayback
+  holdStill?: boolean
   onGestureEnd?: (gesture: GesturePlayback) => void
   onGestureFallback?: (gesture: GesturePlayback) => void
   onReturnToIdle?: (state: CompanionState) => void
@@ -91,12 +92,14 @@ export function CompanionImage({ state, outfit, gesture, onGestureEnd, onGesture
   const playbackURLs = useRef(new Set<string>())
   const basePose = useRef(images[state])
   useLayoutEffect(() => { basePose.current = images[state] }, [state])
-  const clip = gesture && gesture.kind !== 'hop' ? gestureClips[gesture.kind] : undefined
+  const cssGesture = gesture?.kind === 'hop' || gesture?.kind === 'nod' ? gesture : undefined
+  const clip = gesture && gesture.kind !== 'hop' && gesture.kind !== 'nod' ? gestureClips[gesture.kind] : undefined
+  const useStill = reduced || holdStill || Boolean(cssGesture)
   const source = clip?.src ?? images[state]
   const idleAfter = !gesture && (state === 'happy' || state === 'encouraging') ? state : undefined
 
   useEffect(() => {
-    if (reduced || gesture?.kind === 'hop') {
+    if (useStill) {
       setPoses({ current: still })
       if (reduced && gesture && onGestureEnd) {
         const settle = setTimeout(() => onGestureEnd(gesture), gestureFeedbackDuration)
@@ -128,7 +131,7 @@ export function CompanionImage({ state, outfit, gesture, onGestureEnd, onGesture
           playbackURLs.current.add(playbackURL)
         } else {
           if (playbackURL) URL.revokeObjectURL(playbackURL)
-          if (gesture.kind === 'highFive') onGestureFallback?.(gesture)
+          onGestureFallback?.(gesture)
         }
         playbackURL = undefined
         show(src, gesture)
@@ -151,9 +154,9 @@ export function CompanionImage({ state, outfit, gesture, onGestureEnd, onGesture
       clearTimeout(settle)
       if (playbackURL) URL.revokeObjectURL(playbackURL)
     }
-  }, [clip, gesture, idleAfter, onGestureEnd, onGestureFallback, onReturnToIdle, reduced, source, still])
+  }, [clip, gesture, idleAfter, onGestureEnd, onGestureFallback, onReturnToIdle, reduced, source, still, useStill])
 
-  const playback = !reduced && poses.playback === gesture ? poses.playback : undefined
+  const playback = !useStill && poses.playback === gesture ? poses.playback : undefined
   const playbackSource = playback ? poses.current : undefined
   useEffect(() => {
     if (!clip || !playback || !onGestureEnd) return
@@ -210,11 +213,15 @@ export function CompanionImage({ state, outfit, gesture, onGestureEnd, onGesture
     return () => clearTimeout(cleanup)
   }, [gesture, onGestureEnd, poses])
 
-  const hopping = !reduced && gesture?.kind === 'hop'
-  const frames = reduced || hopping ? [still] : poses.previous ? [poses.previous, poses.current] : [poses.current]
-  return <span key={hopping ? gesture.id : undefined} className="companion-motion" data-hopping={hopping || undefined}
+  const motion = !reduced && !holdStill ? cssGesture : undefined
+  // The sleeping still covers the decode time when an awake pose was on screen.
+  const frames = useStill ? [still]
+    : state === 'sleepy' ? [poses.current === sleepy ? sleepy : still]
+      : poses.previous ? [poses.previous, poses.current] : [poses.current]
+  return <span key={motion?.id} className="companion-motion" data-hopping={motion?.kind === 'hop' || undefined}
+    data-nodding={motion?.kind === 'nod' || undefined}
     data-pose={state} data-gesture={gesture?.kind} onAnimationEnd={event => {
-    if (hopping && event.target === event.currentTarget) onGestureEnd?.(gesture)
+    if (motion && event.target === event.currentTarget) onGestureEnd?.(motion)
   }}>
     {frames.map((src, index) => {
       const outgoing = frames.length === 2 && index === 0

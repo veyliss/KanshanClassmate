@@ -17,6 +17,10 @@ html.pet-window, .pet-window body, .pet-window #root {
 }
 .pet-toggle .companion-motion, .pet-toggle img { width: 100%; height: 100%; }
 .pet-toggle img { object-fit: contain; }
+@media (prefers-reduced-motion: no-preference) {
+  .desk-pet[data-breathing] .pet-toggle .companion-motion { transform-origin: 50% 86%; transition: transform 6s ease-in-out; }
+  .desk-pet[data-breathing="in"] .pet-toggle .companion-motion { transform: scale(1.025, 1.065); transition-duration: 4s; }
+}
 .desk-pet button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .desk-pet button.pet-toggle:focus-visible { outline-offset: -2px; }
 .pet-grip {
@@ -53,7 +57,7 @@ html.pet-window, .pet-window body, .pet-window #root {
   border-top: 1px solid #c8d5c5; border-right: 1px solid #c8d5c5;
 }
 .pet-caption svg { margin-right: 4px; color: var(--accent); }
-.pet-caption[data-focus] { font-variant-numeric: tabular-nums; }
+.pet-caption[data-focus], .pet-caption[data-breathing-caption] { font-variant-numeric: tabular-nums; }
 .pet-caption[data-focus="done"], .pet-caption[data-receipt] { background: #eaf2e7; }
 .desk-pet[data-placement="left"] .pet-caption::after { top: calc(50% - 4px); right: -4px; transform: rotate(45deg); }
 .desk-pet[data-placement="right"] .pet-caption::after { top: calc(50% - 4px); left: -4px; transform: rotate(225deg); }
@@ -166,14 +170,24 @@ html.pet-window, .pet-window body, .pet-window #root {
 }
 
 .pet-play, .pet-feature { display: grid; min-width: 0; gap: 10px; }
-.pet-play-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(69px, 1fr)); gap: 6px; }
+.pet-play { gap: 8px; }
+.pet-panel[data-view="play"] .pet-panel-header { margin-bottom: 8px; }
+.pet-check-in { display: grid; gap: 6px; min-width: 0; padding: 6px 8px; border-radius: 9px; background: #eaf2e7; }
+.pet-check-in p { color: var(--ink); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+.pet-moods { display: flex; flex-wrap: wrap; gap: 5px; }
+.desk-pet .pet-moods button {
+  flex: 1 1 auto; min-height: 26px; padding: 3px 6px; border: 1px solid #c8d5c5; border-radius: 6px;
+  background: #f9fbf6; color: var(--accent); font-size: 11px; line-height: 1.35;
+}
+.desk-pet .pet-moods button:hover:enabled { background: white; }
+.pet-play-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(57px, 1fr)); gap: 6px; }
 .desk-pet .pet-play-actions button {
-  display: grid; place-items: center; gap: 5px; min-height: 57px; padding: 6px 3px;
+  display: grid; place-items: center; gap: 3px; min-height: 42px; padding: 4px 3px;
   color: var(--accent); border: 1px solid #cfdbcc; background: #f2f7ef; font-size: 11px;
 }
 .pet-play-tools { display: grid; border-top: 1px solid #d2ddce; }
 .desk-pet .pet-play-tools button {
-  display: flex; gap: 7px; align-items: center; text-align: left; min-height: 34px; padding: 6px 4px;
+  display: flex; gap: 7px; align-items: center; text-align: left; min-height: 30px; padding: 4px;
   border: 0; border-bottom: 1px solid #dce6d8; border-radius: 0; background: transparent; font-size: 12px;
 }
 .pet-play-tools button > svg:first-child { color: var(--accent); }
@@ -195,6 +209,15 @@ html.pet-window, .pet-window body, .pet-window #root {
 .pet-focus-status { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: 12px; }
 .pet-clock { font-size: 35px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .pet-focus progress { width: 100%; height: 7px; accent-color: var(--accent); margin: 3px 0; }
+.pet-breathing-guide {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px;
+  min-width: 0; padding: 12px; border-radius: 9px; background: #ecf3e9;
+}
+.pet-breathing-guide svg, .pet-breathing-guide strong { color: var(--accent); }
+.pet-breathing-guide strong { font-size: 15px; }
+.pet-breathing-guide p, .pet-breathing-guide progress { grid-column: 2 / -1; }
+.pet-breathing-guide span { font-size: 14px; font-variant-numeric: tabular-nums; }
+.pet-breathing-guide progress { width: 100%; height: 5px; accent-color: var(--accent); }
 .pet-review-card > strong { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
 .pet-review-timing { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .pet-review-answer {
