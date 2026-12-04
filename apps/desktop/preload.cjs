@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld('kanshanDesktop', {
   expandPet: expanded => ipcRenderer.send('pet:expand', expanded === true),
   detachedPetCallout: true,
   showPetPanel: revision => ipcRenderer.send('pet:show-panel', revision),
-  startPetWalk: () => ipcRenderer.send('pet:start-walk'),
+  startPetWalk: automatic => ipcRenderer.send('pet:start-walk', automatic === true),
   returnFromWalk: immediately => ipcRenderer.send('pet:return-from-walk', immediately === true),
   onPetWalkingChanged: callback => {
     const handler = (_event, walking) => callback(walking)

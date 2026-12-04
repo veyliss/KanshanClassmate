@@ -23,7 +23,8 @@ type Options = {
 }
 
 export function useCompanion({ active, greetingEligible, onUnauthorized }: Options) {
-  const [settings, setSettings] = useState<CompanionSettings | null>(null)
+  const [snapshot, setSnapshot] = useState<{ settings: CompanionSettings; refreshVersion: number } | null>(null)
+  const settings = snapshot?.settings ?? null
   const [greeting, setGreeting] = useState<OnlineGreeting | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -40,9 +41,9 @@ export function useCompanion({ active, greetingEligible, onUnauthorized }: Optio
     setRefreshVersion(version => version + 1)
   }, [])
 
-  const apply = useCallback((next: CompanionSettings, claimed: OnlineGreeting | null = null) => {
+  const apply = useCallback((next: CompanionSettings, version: number, claimed: OnlineGreeting | null = null) => {
     attemptedRecovery.current = false
-    setSettings(next)
+    setSnapshot({ settings: next, refreshVersion: version })
     setGreeting(current => allowsGreeting(next) ? claimed ?? current : null)
     setError('')
   }, [])
@@ -64,7 +65,7 @@ export function useCompanion({ active, greetingEligible, onUnauthorized }: Optio
     }
     function reset() {
       cancelRequests()
-      setSettings(null)
+      setSnapshot(null)
       setGreeting(null)
       setError('')
       setReading(false)
@@ -110,10 +111,10 @@ export function useCompanion({ active, greetingEligible, onUnauthorized }: Optio
         if (signal.aborted) return
         if (greetingEligible && document.visibilityState === 'visible' && navigator.onLine) {
           const claim = await api<GreetingClaim>('/companion/greeting', { method: 'POST', signal })
-          if (!signal.aborted) apply(claim.settings, claim.greeting)
+          if (!signal.aborted) apply(claim.settings, refreshVersion, claim.greeting)
         } else {
           const next = await api<CompanionSettings>('/companion/settings', { signal })
-          if (!signal.aborted) apply(next)
+          if (!signal.aborted) apply(next, refreshVersion)
         }
       } catch (cause) {
         await reportError(cause, signal)
@@ -140,7 +141,7 @@ export function useCompanion({ active, greetingEligible, onUnauthorized }: Optio
     try {
       const next = await api<CompanionSettings>('/companion/settings', { method: 'PATCH', body: JSON.stringify(patch), signal })
       if (signal.aborted) return null
-      apply(next)
+      apply(next, refreshVersion)
       refresh(true)
       return next
     } catch (cause) {
@@ -154,5 +155,8 @@ export function useCompanion({ active, greetingEligible, onUnauthorized }: Optio
     }
   }
 
-  return { settings, greeting, loading: active && !settings && !error, saving, error, update, refresh, dismiss: () => setGreeting(null) }
+  return {
+    settings, settingsCurrent: snapshot?.refreshVersion === refreshVersion && !saving,
+    greeting, loading: active && !settings && !error, saving, error, update, refresh, dismiss: () => setGreeting(null),
+  }
 }

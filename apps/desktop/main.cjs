@@ -301,9 +301,10 @@ function stepPetWalk(walk, now = performance.now()) {
   }
 }
 
-function startPetWalk() {
-  if (petWalk) return
+function startPetWalk(automatic) {
+  if (quitting || petHidden || petWalk || (automatic && (petLayout.expanded || petMoveTimer))) return
   clearTimeout(petMoveTimer)
+  petMoveTimer = undefined
   arrangePet(false, true)
   const figure = figureOnScreen()
   const display = screen.getDisplayMatching(figure)
@@ -447,6 +448,7 @@ function openPet() {
     clearTimeout(petMoveTimer)
     // Let the native drag finish before repositioning the bubble or panel.
     petMoveTimer = setTimeout(() => {
+      petMoveTimer = undefined
       if (!petWalk) {
         arrangePet(petLayout.expanded, true)
         savePetPosition()
@@ -456,6 +458,7 @@ function openPet() {
   pet.on('blur', collapsePetOnBlur)
   pet.on('closed', () => {
     clearTimeout(petMoveTimer)
+    petMoveTimer = undefined
     finishPetWalk(false)
     pet = undefined
     destroyPetPanel()
@@ -525,7 +528,7 @@ app.whenReady().then(() => {
     }
     arrangePet(expanded)
   })
-  ipcMain.on('pet:start-walk', event => { if (fromWindow(event, pet)) startPetWalk() })
+  ipcMain.on('pet:start-walk', (event, automatic) => { if (fromWindow(event, pet)) startPetWalk(automatic === true) })
   ipcMain.on('pet:return-from-walk', (event, immediately) => {
     if (!fromWindow(event, pet)) return
     if (immediately === true) finishPetWalk()

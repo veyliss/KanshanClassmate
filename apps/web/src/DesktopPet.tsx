@@ -50,6 +50,7 @@ const idleCaptions = [
 const idleDelayMin = 30_000
 const idleDelayMax = 60_000
 const idleCaptionDelay = 24_000
+const idleGesturesBeforeWalk = interactions.length
 const checkInCaptionDuration = 6_000
 
 declare global {
@@ -58,7 +59,7 @@ declare global {
       expandPet(expanded: boolean): void
       detachedPetCallout?: boolean
       showPetPanel?(revision: number): void
-      startPetWalk?(): void
+      startPetWalk?(automatic?: boolean): void
       returnFromWalk?(immediately?: boolean): void
       onPetWalkingChanged?(callback: (phase: WalkPhase) => void): () => void
       onPetWalkFrame?(callback: (pose: WalkPose) => void): () => void
@@ -124,6 +125,8 @@ export function DesktopPet() {
   const homeRequest = useRef<AbortController | null>(null)
   const panelHostRef = useRef<PanelHost | null>(null)
   const nextInteraction = useRef(0)
+  const idleGestureCount = useRef(0)
+  const automaticWalk = useRef(false)
   const nextPlaybackID = useRef(0)
   const nextReply = useRef({ tired: 0, stuck: 0, good: 0 })
   const wasResting = useRef(false)
@@ -164,6 +167,7 @@ export function DesktopPet() {
     (gesture?.kind !== 'wake' && ((walking && !walkingGesture) || focusRunning)) || (gesture?.automatic && !canAutoplay)
   const activeGesture = gestureBlocked ? undefined : gesture
   const canRotateCaption = canAutoplay && !expanded && !focusCaption && !activeGesture
+  const idleMotionReady = canAutoplay && !expanded && !gesture && !reducedMotion
   const highFiving = activeGesture?.kind === 'highFive'
   const highFiveFeedback = highFiving && (reducedMotion || gestureFallbackID === activeGesture.id)
   const canAct = canInteract && !highFiving
@@ -184,6 +188,20 @@ export function DesktopPet() {
     nextInteraction.current = (index + 1) % interactions.length
   }, [playGesture])
 
+  const playIdleInteraction = useEffectEvent(() => {
+    if (!idleMotionReady || document.hidden) return
+    const canWalk = companion.settingsCurrent && !receipt && search.result?.status !== 'loading' &&
+      reviewRemaining === 0 && !toggleButton.current?.matches(':hover')
+    if (idleGestureCount.current >= idleGesturesBeforeWalk && canWalk && desktop?.startPetWalk) {
+      idleGestureCount.current = 0
+      automaticWalk.current = true
+      desktop.startPetWalk(true)
+      return
+    }
+    idleGestureCount.current = Math.min(idleGestureCount.current + 1, idleGesturesBeforeWalk)
+    playInteraction(true)
+  })
+
   useEffect(() => {
     if (gesture && !activeGesture) finishGesture(gesture)
   }, [activeGesture, finishGesture, gesture])
@@ -192,6 +210,10 @@ export function DesktopPet() {
     if (wasResting.current && resting === false) playGesture('wake')
     wasResting.current = resting === true
   }, [resting, playGesture])
+
+  useEffect(() => {
+    if (resting || settings?.do_not_disturb) idleGestureCount.current = 0
+  }, [resting, settings?.do_not_disturb])
 
   useEffect(() => {
     if (displayState === 'sleepy') {
@@ -206,10 +228,11 @@ export function DesktopPet() {
   }, [focus.phase, canAutoplay, playGesture])
 
   useEffect(() => {
-    if (walking && (displayState === 'sleepy' || displayState === 'thinking' || reducedMotion)) {
+    const quietedWalk = automaticWalk.current && settings?.do_not_disturb === true
+    if (walking && (displayState === 'sleepy' || displayState === 'thinking' || reducedMotion || quietedWalk)) {
       desktop?.returnFromWalk?.(displayState === 'sleepy' || reducedMotion)
     }
-  }, [desktop, displayState, reducedMotion, walking])
+  }, [desktop, displayState, reducedMotion, settings?.do_not_disturb, walking])
 
   useEffect(() => {
     if (!hasWalkFrames && walkPhase === 'looking') playGesture('peek')
@@ -251,7 +274,7 @@ export function DesktopPet() {
   }, [expanded, hasNativeLayout, rememberSearchReading])
 
   useEffect(() => {
-    if (!canAutoplay || expanded || gesture || reducedMotion) return
+    if (!idleMotionReady) return
     let timer: ReturnType<typeof setTimeout> | undefined
 
     function schedule() {
@@ -259,7 +282,8 @@ export function DesktopPet() {
       if (document.hidden) return
       const delay = idleDelayMin + Math.random() * (idleDelayMax - idleDelayMin)
       timer = setTimeout(() => {
-        if (!document.hidden) playInteraction(true)
+        playIdleInteraction()
+        schedule()
       }, delay)
     }
 
@@ -269,7 +293,7 @@ export function DesktopPet() {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', schedule)
     }
-  }, [canAutoplay, expanded, gesture, playInteraction, reducedMotion])
+  }, [idleMotionReady])
 
   const canPat = canAutoplay && !gesture && !expanded && !reducedMotion
   useEffect(() => () => clearTimeout(patTimer.current), [canPat])
@@ -301,7 +325,13 @@ export function DesktopPet() {
       }
     })
     const unsubscribe = desktop?.onCompanionStateChanged?.(setState)
-    const unsubscribeWalk = desktop?.onPetWalkingChanged?.(setWalkPhase)
+    const unsubscribeWalk = desktop?.onPetWalkingChanged?.(phase => {
+      if (phase === 'stopped') {
+        automaticWalk.current = false
+        idleGestureCount.current = 0
+      }
+      setWalkPhase(phase)
+    })
     const unsubscribeWalkFrame = desktop?.onPetWalkFrame?.(pose => {
       walkPose.current = pose
       if (walkSprite.current) paintWalkPose(walkSprite.current, pose)
@@ -311,6 +341,7 @@ export function DesktopPet() {
       setReviewRound(null)
       stopBreathing()
       setCheckIn(undefined)
+      idleGestureCount.current = 0
       nextReply.current = { tired: 0, stuck: 0, good: 0 }
       searchReading.current = null
       setWardrobe(null)
@@ -489,6 +520,7 @@ export function DesktopPet() {
     if (!canAct || reducedMotion) return
     leaveHead()
     setGesture(undefined)
+    automaticWalk.current = false
     desktop?.startPetWalk?.()
   }
 
