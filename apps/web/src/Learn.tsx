@@ -455,8 +455,15 @@ export function Learn({
             </span>}
           </div>}
           <div className="learning-space-heading">
-            {branch ? <><BranchTrail branch={branch} onOpen={visitAncestor} />
-              <h1 className="learning-space-stage-heading" title={branch.title}>{branch.title}</h1></> : <>
+            {branch ? <>
+              <BranchTrail branch={branch} onOpen={visitAncestor} />
+              <div className="branch-heading">
+                <h1 className="learning-space-stage-heading" title={branch.title}>{branch.title}</h1>
+                <button type="button" className="learning-space-goal-path branch-return" onClick={() => visitAncestor(step.id)}>
+                  <Icon name="arrowRight" size={15} />返回主线
+                </button>
+              </div>
+            </> : <>
             <div className="learning-space-context">
               {goalContext}
               {hasOtherSteps && <button type="button" className="learning-space-history-toggle"
@@ -492,7 +499,7 @@ export function Learn({
             <button type="button" className="learning-space-goal-path" aria-label={`查看学习路径：${goal.title}`} onClick={onOpenPath}>
               <Icon name="route" size={15} /><span>路径</span>
             </button>
-            {branch ? <button type="button" className="learning-space-goal-path branch-return" onClick={() => visitAncestor(step.id)}>返回主线</button> : nextStage ? (
+            {!branch && (nextStage ? (
               <button type="button" className="learning-space-next" title={nextStage.title}
                 aria-label={`${nextStage.label}：${nextStage.title}`} onClick={() => {
                   nextStage.open()
@@ -508,7 +515,7 @@ export function Learn({
               <button type="button" className="learning-space-complete" onClick={onComplete} disabled={completing || streaming}>
                 <Icon name="check" size={15} /><span>{completing ? '保存中…' : '完成阶段'}</span>
               </button>
-            ))}
+            )))}
           </div>
         </div>
         {historicalVersion !== undefined && <p className="learning-space-history-note">历史路径 · 第 {historicalVersion} 版</p>}
