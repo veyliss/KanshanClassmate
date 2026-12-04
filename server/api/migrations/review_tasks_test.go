@@ -107,7 +107,7 @@ func TestVersionFourReviewBackfillRequiresUniqueOwnedStageAndOriginalFormat(t *t
 		t.Fatal(err)
 	}
 	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 12 {
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 13 {
 		t.Fatalf("version: %d %v", version, err)
 	}
 }

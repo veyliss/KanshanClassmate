@@ -605,6 +605,100 @@ paths:
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/steps/{step_id}/note:
+    parameters:
+      - $ref: '#/components/parameters/NoteGoalId'
+      - $ref: '#/components/parameters/NoteStepId'
+    get:
+      operationId: getLearningNote
+      summary: 读取当前用户的阶段或分支笔记
+      responses:
+        '200':
+          description: 正文、版本与摘录。首次读取返回空正文、版本 0 和空摘录。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LearningNote'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/StorageError'}
+    put:
+      operationId: saveLearningNote
+      summary: 按版本保存笔记正文
+      description: 正文更新使用读到的版本。相同正文的重试返回当前版本。摘录独立追加。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NoteEdit'}
+      responses:
+        '200':
+          description: 已保存的正文与当前版本
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NoteEdit'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: 正文已在其他窗口更新（note_conflict）
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/steps/{step_id}/note/excerpts:
+    parameters:
+      - $ref: '#/components/parameters/NoteGoalId'
+      - $ref: '#/components/parameters/NoteStepId'
+    post:
+      operationId: addLearningNoteExcerpt
+      summary: 将同一目标下的问答或知识卡片片段保存到笔记
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, id, text]
+              properties:
+                kind: {type: string, enum: [message, card]}
+                id: {$ref: '#/components/schemas/Id'}
+                text: {$ref: '#/components/schemas/NoteSelectionText'}
+                citation_numbers: {$ref: '#/components/schemas/NoteCitationNumbers'}
+      responses:
+        '200': {$ref: '#/components/responses/SavedNoteExcerpt'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/NoteExcerptLimit'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/steps/{step_id}/note/carry:
+    parameters:
+      - $ref: '#/components/parameters/NoteGoalId'
+      - $ref: '#/components/parameters/NoteStepId'
+    post:
+      operationId: carryLearningNoteExcerpt
+      summary: 将分支笔记片段追加到所属主线阶段
+      description: 服务端从该分支解析所属主线阶段，保留分支回访入口和选中的参考资料。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                excerpt_id: {$ref: '#/components/schemas/Id', description: 分支笔记内的原摘录。省略时从已保存的正文选择。}
+                text: {$ref: '#/components/schemas/NoteSelectionText'}
+                citation_numbers: {$ref: '#/components/schemas/NoteCitationNumbers'}
+      responses:
+        '200': {$ref: '#/components/responses/SavedNoteExcerpt'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/NoteExcerptLimit'}
+        '500': {$ref: '#/components/responses/StorageError'}
   /knowledge-cards:
     get:
       operationId: getKnowledgeCards
@@ -781,6 +875,16 @@ components:
       in: cookie
       name: kanshan_session
   parameters:
+    NoteGoalId:
+      name: goal_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    NoteStepId:
+      name: step_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -993,6 +1097,54 @@ components:
           properties:
             content: {type: string, minLength: 1, description: 原回答的完整正文。}
             sources: {type: array, items: {$ref: '#/components/schemas/Source'}, description: 原回答保存的来源，无来源时返回空数组。}
+    NoteEdit:
+      type: object
+      additionalProperties: false
+      required: [content, revision]
+      properties:
+        content: {type: string, maxLength: 24000, description: 支持 Markdown，可为空。}
+        revision: {type: integer, minimum: 0}
+    LearningNote:
+      type: object
+      required: [content, revision, excerpts]
+      properties:
+        content: {type: string, maxLength: 24000}
+        revision: {type: integer, minimum: 0}
+        excerpts: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/NoteExcerpt'}}
+    NoteSelectionText:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      description: 原内容中的连续片段。去除首尾空白并统一换行后核验。
+    NoteCitationNumbers:
+      type: array
+      maxItems: 64
+      items: {type: integer, minimum: 1}
+      description: 保留原编号。省略时保留可用资料，空数组表示不带资料。
+    NoteExcerpt:
+      type: object
+      required: [id, text, origin, citations]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        text: {$ref: '#/components/schemas/NoteSelectionText'}
+        origin:
+          type: object
+          required: [kind, title]
+          properties:
+            kind: {type: string, enum: [message, card, branch]}
+            title: {type: string}
+            node_id: {$ref: '#/components/schemas/Id'}
+            root_id: {$ref: '#/components/schemas/Id'}
+            message_id: {$ref: '#/components/schemas/Id'}
+            card_id: {$ref: '#/components/schemas/Id'}
+        citations:
+          type: array
+          items:
+            type: object
+            required: [number, source]
+            properties:
+              number: {type: integer, minimum: 1}
+              source: {$ref: '#/components/schemas/Source'}
     DailySummaryDate:
       type: string
       format: date
@@ -1075,6 +1227,12 @@ components:
         code: {type: string, description: 稳定错误码，供客户端处理。}
         message: {type: string, description: 可向用户展示的信息。}
   responses:
+    SavedNoteExcerpt:
+      description: 已保存的摘录。相同片段与来源的重试返回同一摘录。
+      content: {application/json: {schema: {$ref: '#/components/schemas/NoteExcerpt'}}}
+    NoteExcerptLimit:
+      description: 笔记已有 100 条摘录（note_excerpt_limit）
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unauthorized:
       description: 会话 Cookie 无效或过期，需重新引导会话
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}

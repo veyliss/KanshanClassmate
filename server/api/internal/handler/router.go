@@ -29,6 +29,7 @@ func NewRouter(db *sql.DB, client *provider.Client) *gin.Engine {
 	routes.POST("/explore/search", func(c *gin.Context) { exploreSearch(c, client) })
 	registerZhida(routes, client)
 	registerKnowledgeCards(routes, db)
+	registerLearningNotes(routes, db)
 	registerReviewTasks(routes, db)
 	registerCompanion(routes, db)
 	registerPathAdjustments(routes, db, client)
