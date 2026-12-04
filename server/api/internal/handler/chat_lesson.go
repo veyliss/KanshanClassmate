@@ -89,16 +89,23 @@ type sourceIntent struct {
 
 var explicitSearch = regexp.MustCompile(`(?:请|麻烦|帮我|给我|我想|能不能|可以)\s*(?:在知乎(?:上|站内)?\s*|上网\s*|全网\s*)?(?:搜索|搜|查|检索|找)`)
 var zhihuSearchScope = regexp.MustCompile(`(?:在知乎(?:上|站内)?|知乎站内)\s*(?:搜索|搜|查|检索|找)`)
+var zhihuEvidenceScope = regexp.MustCompile(`(?:只(?:能|可(?:以)?)?|仅(?:能|可(?:以)?)?)[\p{Z}\s]*(?:引用|参考|依据|根据|基于|使用|用)[\p{Z}\s]*知乎`)
 var declinedWebSearch = regexp.MustCompile(`(?:不用|不要|不必|无需|不需要|别)\s*(?:全网\s*(?:搜索|搜|查|检索)|(?:搜索|搜|查|检索)\s*(?:全网|其他网站|其他站点))`)
 
 func lessonSourceIntent(input string) sourceIntent {
-	text := quotedRestText.ReplaceAllString(input, "")
+	text := quotedRestText.ReplaceAllStringFunc(input, func(quote string) string {
+		if strings.TrimSpace(strings.Trim(quote, "\x60“”「」『』\"'")) == "知乎" {
+			return "知乎"
+		}
+		return ""
+	})
 	noWeb := declinedWebSearch.MatchString(text)
 	text = declinedWebSearch.ReplaceAllString(text, "")
 	if containsAny(text, "不用搜索", "不要搜索", "不必搜索", "无需检索", "不用查资料", "不用找原文", "别查资料", "别搜索") {
 		return sourceIntent{skip: true}
 	}
-	zhihuOnly := zhihuSearchScope.MatchString(text) || containsAny(text, "知乎原文", "知乎的原文", "只查知乎", "只搜知乎", "只看知乎", "只用知乎", "仅限知乎", "仅用知乎")
+	zhihuOnly := zhihuSearchScope.MatchString(text) || zhihuEvidenceScope.MatchString(text) ||
+		containsAny(text, "知乎原文", "知乎的原文", "只查知乎", "只搜知乎", "只看知乎", "只用知乎", "仅限知乎", "仅用知乎")
 	official := containsAny(text, "官方文档", "官方手册", "官方资料", "官网文档", "官方规范", "标准原文", "规范原文")
 	includeWeb := !zhihuOnly && !noWeb && (official || containsAny(text, "全网搜", "搜全网", "全网查", "查全网", "全网检索"))
 	explicit := zhihuOnly || includeWeb || official || explicitSearch.MatchString(text) ||
@@ -108,7 +115,7 @@ func lessonSourceIntent(input string) sourceIntent {
 
 var searchLeadIn = regexp.MustCompile(`^(?:(?:麻烦|请|能不能|可以|我想知道|我想了解|我想|我还是不懂|我不太懂|我不明白|我有点卡住了|我卡住了|帮我|给我|在知乎(?:站内|上)?|知乎站内|全网|搜索一下|搜一下|查一下|找一下|找一些|找几篇|找几个|推荐几篇|找资料|查资料|找原文|查原文|找关于|查关于|继续解释|继续讲解|讲解|解释|关于|有关|为什么|如何)[\s：:]*|(?:搜索|检索|搜|查|找)[\s：:]+)+`)
 var searchActionBeforeIdentifier = regexp.MustCompile(`^(?:搜索|检索|搜|查|找)([\x60“「『"']?[a-zA-Z0-9])`)
-var searchIdentifierColon = regexp.MustCompile(`([a-zA-Z0-9_])\s*[:：]\s*([a-zA-Z0-9_])`)
+var searchCSSPosition = regexp.MustCompile(`(?i)\b(css position)\s*[:：]\s*`)
 var searchQuestionWords = strings.NewReplacer("的知乎原文", "", "知乎的原文", "", "知乎原文", "", "有没有原文链接", "", "有没有参考资料", "", "的参考资料", "", "是什么", "", "有推荐吗", "", "给个例子", "")
 var searchScopeClause = regexp.MustCompile(`^(?:请)?(?:只|仅)(?:在|查|搜|看|用|限于|限)?\s*知乎(?:站内)?(?:原文|的原文|搜索|资料)?$`)
 var searchDocumentTail = regexp.MustCompile(`(?:的\s*)?(?:官方文档|官方手册|官方资料|官网文档|官方规范|标准原文|规范原文|参考资料|原文链接|资料|文章)$`)
@@ -137,10 +144,13 @@ func searchKeywords(input string) string {
 		}
 		text := searchQuestionWords.Replace(searchLeadIn.ReplaceAllString(clause, ""))
 		text = searchActionBeforeIdentifier.ReplaceAllString(text, "$1")
-		text = strings.TrimRight(strings.TrimSpace(text), "：:、。？?！!吗呢")
+		text = strings.TrimRight(strings.TrimSpace(text), "：、。？?！!吗呢")
+		if !strings.HasSuffix(text, "::") {
+			text = strings.TrimSuffix(text, ":")
+		}
 		text = strings.TrimSpace(searchDocumentTail.ReplaceAllString(text, ""))
 		text = strings.Trim(text, "\x60“”「」『』\"'")
-		text = searchIdentifierColon.ReplaceAllString(text, "$1: $2")
+		text = searchCSSPosition.ReplaceAllString(text, "$1: ")
 		switch text {
 		case "", "这个", "这个概念", "这点", "这部分", "这是什么", "那是什么意思", "它", "那", "谢谢", "好的",
 			"原文", "找", "查", "搜", "继续学习", "我还想继续学习", "具体", "详细点", "能举个例子", "可以举个例子", "该怎么回答", "同学说", "老师说":

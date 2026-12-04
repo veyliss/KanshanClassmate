@@ -24,7 +24,14 @@ type Carry = { kind: 'branch'; id?: string; title: string; text: string; initial
 type Selection = NoteQuote | Carry
 
 function citationNumbers(content: string) {
-  return [...new Set([...content.matchAll(/(?<![\w\x60])\[(\d+)\](?![(:\x60])/g)].map(match => Number(match[1])))]
+  // Scan code spans before plain citation markers. A citation immediately
+  // after a word or a code span still belongs to the surrounding prose.
+  const codeOrCitation = /(?<![\\`])(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|(?<!\\)\[(\d+)\](?![(:])/g
+  const numbers = new Set<number>()
+  for (const [, , number] of content.matchAll(codeOrCitation)) {
+    if (number) numbers.add(Number(number))
+  }
+  return [...numbers]
 }
 
 function suggestedCitations(content: string, citations: NoteCitation[]) {

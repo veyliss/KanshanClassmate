@@ -121,6 +121,34 @@ func TestTemporarySearchFailureKeepsOrdinaryTeachingAndMarksHistory(t *testing.T
 	}
 }
 
+func TestExclusiveZhihuEvidenceCanRetryWithinItsScope(t *testing.T) {
+	for _, input := range []string{
+		"只能引用知乎资料回答：无缓冲 Channel 为什么会阻塞？",
+		"请仅参考「知乎」资料讲解 Channel。",
+		"只基于知乎资料解释 Channel。",
+	} {
+		t.Run(input, func(t *testing.T) {
+			f := newLessonFixture(t)
+			f.teacher.searchErr = &provider.Error{Code: "zhihu_rate_limited", Message: "模拟检索限流"}
+			stream := f.post(t, "owner", "strict", input).Body.String()
+			if !strings.Contains(stream, `"code":"zhihu_rate_limited"`) || strings.Contains(stream, "event: done") ||
+				f.teacher.calls != 0 || f.teacher.searches != 1 || !f.teacher.lastSearch.ZhihuOnly || f.teacher.lastSearch.IncludeWeb {
+				t.Fatalf("strict lookup: %+v, stream: %s", f.teacher.lastSearch, stream)
+			}
+
+			f.teacher.searchErr = nil
+			retry := f.post(t, "owner", "strict", input).Body.String()
+			if !strings.Contains(retry, "event: done") || f.teacher.calls != 1 || f.teacher.searches != 2 ||
+				!f.teacher.lastSearch.ZhihuOnly || f.teacher.lastSearch.IncludeWeb {
+				t.Fatalf("strict retry: %+v, stream: %s", f.teacher.lastSearch, retry)
+			}
+		})
+	}
+	if intent := lessonSourceIntent("「只能引用知乎资料」这句话是什么意思？"); intent.zhihuOnly || intent.explicit {
+		t.Fatalf("quoted example treated as a request: %+v", intent)
+	}
+}
+
 func TestOfficialDocumentQueriesNormalizeSpacingAndPunctuation(t *testing.T) {
 	for _, input := range []string{
 		"请找 CSS position: sticky 的官方文档。",
@@ -136,6 +164,13 @@ func TestOfficialDocumentQueriesNormalizeSpacingAndPunctuation(t *testing.T) {
 	}
 	if query := lessonSearchQuery(repository.Lesson{}, "搜索算法如何降低时间复杂度？"); !strings.HasPrefix(query, "搜索算法") {
 		t.Errorf("topic lost its prefix: %q", query)
+	}
+	for _, identifier := range []string{"2001:db8::1", "2001:db8::", "00:11:22:33:44:55", "sha256:ef31"} {
+		for _, input := range []string{"请找 " + identifier + " 的官方文档。", "请找 " + identifier + "。"} {
+			if query := lessonSearchQuery(repository.Lesson{}, input); query != identifier {
+				t.Errorf("%q: query=%q, want %q", input, query, identifier)
+			}
+		}
 	}
 }
 

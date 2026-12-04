@@ -23,6 +23,7 @@ export function useLearningNote(path: string, draftKey: string, open: boolean, o
   const [draftAvailable, setDraftAvailable] = useState(true)
   const alive = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
+  const pendingReads = useRef(new Set<Set<string>>())
 
   useEffect(() => {
     alive.current = true
@@ -43,13 +44,18 @@ export function useLearningNote(path: string, draftKey: string, open: boolean, o
     const session = getSessionRevision()
     const current = () => alive.current && !signal?.aborted && session === getSessionRevision()
     if (!current()) return
+    const reads = pendingReads.current
+    const removedDuringRead = new Set<string>()
+    reads.add(removedDuringRead)
     setLoading(true)
     setLoadError('')
     try {
       const result = await api<LearningNote>(path, { signal })
       if (!current()) return
       saved.current = result
-      setNote(result)
+      setNote(removedDuringRead.size
+        ? { ...result, excerpts: result.excerpts.filter(item => !removedDuringRead.has(item.id)) }
+        : result)
       if (draftRef.current?.content === result.content) writeDraft(null)
       setSaveError('')
     } catch (cause) {
@@ -57,6 +63,7 @@ export function useLearningNote(path: string, draftKey: string, open: boolean, o
         try { await onUnauthorized(cause) } catch (failure) { if (current()) setLoadError(errorMessage(failure)) }
       }
     } finally {
+      reads.delete(removedDuringRead)
       if (current()) setLoading(false)
     }
   }, [path, onUnauthorized, writeDraft])
@@ -129,6 +136,8 @@ export function useLearningNote(path: string, draftKey: string, open: boolean, o
   }
 
   function removeExcerpt(id: string) {
+    // A successful removal may complete after a concurrent read took its snapshot.
+    for (const removedDuringRead of pendingReads.current) removedDuringRead.add(id)
     setNote(previous => previous && { ...previous, excerpts: previous.excerpts.filter(item => item.id !== id) })
   }
 
