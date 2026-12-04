@@ -1,0 +1,189 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { api, errorMessage, type ConclusionDetails, type ConclusionDraft, type StageConclusion } from './api'
+import { Icon } from './Icon'
+import { Sources } from './Sources'
+import './stage-conclusions.css'
+
+type Unauthorized = (error: unknown) => Promise<void>
+
+const statusLabels: Record<ConclusionDetails['status'], string> = { resolved: '已解决', pending: '待验证' }
+const textLimit = 800
+const nextLimit = 280
+
+function conclusionPath(goalID: string, stepID: string) {
+  return `/goals/${encodeURIComponent(goalID)}/steps/${encodeURIComponent(stepID)}/note/conclusions`
+}
+
+export function StageConclusionSummary({ goalID, stepID, revision, disabled, onUnauthorized, onContinue, onOrigin }: {
+  goalID: string
+  stepID: string
+  revision: number
+  disabled: boolean
+  onUnauthorized: Unauthorized
+  onContinue: (item: StageConclusion) => void
+  onOrigin: (item: StageConclusion) => void
+}) {
+  const [item, setItem] = useState<StageConclusion | null>(null)
+  const [loadingError, setLoadingError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const path = conclusionPath(goalID, stepID)
+  useEffect(() => {
+    const request = new AbortController()
+    setItem(null)
+    setLoadingError('')
+    void api<StageConclusion | null>(path + '/latest', { signal: request.signal }).then(result => {
+      if (!request.signal.aborted) setItem(result)
+    }).catch(async cause => {
+      if (request.signal.aborted) return
+      try { await onUnauthorized(cause) } catch (failure) {
+        if (!request.signal.aborted) setLoadingError(errorMessage(failure))
+      }
+    })
+    return () => request.abort()
+  }, [path, revision, retry, onUnauthorized])
+
+  if (loadingError) return <div className="stage-conclusion stage-conclusion-error" role="alert">
+    <span>{loadingError}</span><button type="button" className="learning-note-link" onClick={() => setRetry(value => value + 1)}>重新读取结论</button>
+  </div>
+  if (!item) return null
+  return <section className="stage-conclusion" aria-label="阶段结论">
+    <header className="stage-conclusion-heading"><h2>阶段结论</h2>
+      <span data-status={item.conclusion.status}>{statusLabels[item.conclusion.status]}</span>
+    </header>
+    <p className="stage-conclusion-text">{item.text}</p>
+    <p className="stage-conclusion-next"><strong>下一步</strong> {item.conclusion.next_step}</p>
+    <div className="stage-conclusion-actions">
+      <button type="button" className="learning-space-goal-path stage-conclusion-continue" disabled={disabled} onClick={() => onContinue(item)}>
+        <Icon name="arrowRight" size={14} />从这里继续
+      </button>
+      <button type="button" className="learning-note-link" onClick={() => onOrigin(item)}>{item.origin.message_id ? '回看原提问' : '回看分支'}</button>
+      <Sources sources={item.citations.map(citation => citation.source)} numbers={item.citations.map(citation => citation.number)} />
+    </div>
+  </section>
+}
+
+export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnauthorized, onClose, onSaved }: {
+  goalID: string
+  branchID: string
+  branchTitle: string
+  onUnauthorized: Unauthorized
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const path = conclusionPath(goalID, branchID)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const request = useRef<AbortController | null>(null)
+  const [draft, setDraft] = useState<ConclusionDraft>()
+  const [selected, setSelected] = useState<string[]>([])
+  const [busy, setBusy] = useState<'draft' | 'save' | ''>('draft')
+  const [problem, setProblem] = useState('')
+  const heading = useId()
+  const selectedSources = draft?.sources.filter(source => selected.includes(source.id)) ?? []
+
+  async function run(action: 'draft' | 'save') {
+    if (request.current || (action === 'save' && (!draft?.text.trim() || !draft.next_step.trim()))) return
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(action)
+    setProblem('')
+    try {
+      if (action === 'draft') {
+        const result = await api<ConclusionDraft>(path + '/draft', { method: 'POST', signal: controller.signal })
+        if (!controller.signal.aborted) {
+          setDraft(result)
+          setSelected(result.sources.map(source => source.id))
+        }
+      } else if (draft) {
+        await api<StageConclusion>(path, {
+          method: 'POST', signal: controller.signal,
+          body: JSON.stringify({
+            text: draft.text, next_step: draft.next_step, status: draft.status,
+            source_ids: selectedSources.map(source => source.id),
+          }),
+        })
+        if (!controller.signal.aborted) {
+          dialog.current?.close()
+          onSaved()
+        }
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        try { await onUnauthorized(cause) } catch (failure) {
+          if (!controller.signal.aborted) setProblem(errorMessage(failure))
+        }
+      }
+    } finally {
+      if (request.current === controller) request.current = null
+      if (!controller.signal.aborted) setBusy('')
+    }
+  }
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    const start = requestAnimationFrame(() => void run('draft'))
+    return () => {
+      cancelAnimationFrame(start)
+      request.current?.abort()
+      request.current = null
+      element?.close()
+    }
+  }, [])
+
+  function close() {
+    if (busy === 'save') return
+    dialog.current?.close()
+    onClose()
+  }
+
+  return <dialog className="learning-note conclusion-draft" ref={dialog} aria-labelledby={heading}
+    onCancel={event => { event.preventDefault(); close() }}>
+    <header className="learning-note-heading">
+      <div><h2 id={heading}>整理分支结论</h2><p>{branchTitle}</p></div>
+      <button type="button" className="learning-note-close" aria-label="关闭结论" disabled={busy === 'save'} onClick={close} autoFocus>
+        <Icon name="x" size={19} />
+      </button>
+    </header>
+    <div className="learning-note-main">
+      {busy === 'draft' && <p role="status" className="learning-note-muted">看山正在整理这个分支…</p>}
+      {problem && <div role="alert" className="learning-note-error">
+        <p>{problem}</p>
+        {!draft && <button type="button" onClick={() => void run('draft')}>重新整理</button>}
+      </div>}
+      {draft && <form className="conclusion-draft-fields" onSubmit={event => { event.preventDefault(); void run('save') }}>
+        <fieldset disabled={busy === 'save'}>
+          <legend>当前状态</legend>
+          {(['resolved', 'pending'] as const).map(status => <label key={status}>
+            <input type="radio" name="conclusion-status" checked={draft.status === status} onChange={() => setDraft({ ...draft, status })} />
+            {statusLabels[status]}
+          </label>)}
+        </fieldset>
+        <label className="learning-note-label">{draft.status === 'resolved' ? '我确认的结论' : '我还要验证的问题'}
+          <textarea rows={4} disabled={busy === 'save'} value={draft.text} onChange={event => {
+            if ([...event.target.value].length <= textLimit) setDraft({ ...draft, text: event.target.value })
+          }} />
+        </label>
+        <label className="learning-note-label">回到阶段后的下一步
+          <textarea rows={2} disabled={busy === 'save'} value={draft.next_step} onChange={event => {
+            if ([...event.target.value].length <= nextLimit) setDraft({ ...draft, next_step: event.target.value })
+          }} />
+        </label>
+        {!!draft.sources.length && <fieldset className="learning-note-citations conclusion-draft-sources" disabled={busy === 'save'}>
+          <legend>保留的出处</legend>
+          {draft.sources.map(source => <label key={source.id}>
+            <input type="checkbox" checked={selected.includes(source.id)} onChange={event =>
+              setSelected(event.target.checked ? [...selected, source.id] : selected.filter(id => id !== source.id))} />
+            <span>{source.title}</span>
+          </label>)}
+          <Sources sources={selectedSources} />
+        </fieldset>}
+        <div className="learning-note-actions">
+          <button type="button" disabled={busy === 'save'} onClick={close}>取消</button>
+          <button type="submit" className="primary" disabled={!!busy || !draft.text.trim() || !draft.next_step.trim()}>
+            {busy === 'save' ? '正在带回…' : '确认带回主线'}
+          </button>
+        </div>
+      </form>}
+    </div>
+  </dialog>
+}

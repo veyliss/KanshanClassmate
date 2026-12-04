@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type NoteOrigin, type Step } from './api'
+import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type NoteOrigin, type StageConclusion, type Step } from './api'
 import type { LearningConversation } from './LearningConversation'
 import { Icon } from './Icon'
 import { ChatComposer, learningPrompts } from './ChatComposer'
@@ -15,6 +15,7 @@ import { parseArrowFlow } from './lessonFlow'
 import { BranchNavigator, BranchTrail } from './LearningBranches'
 import { saveRecentBranch, studyStorageKey } from './recentLessons'
 import { LearningNotes, type NoteLocation, type NoteQuote } from './LearningNotes'
+import { ConclusionDraftDialog, StageConclusionSummary } from './StageConclusions'
 import './learn.css'
 
 type Props = {
@@ -104,6 +105,8 @@ export function Learn({
   const [branchError, setBranchError] = useState('')
   const [openingBranch, setOpeningBranch] = useState(false)
   const [notePanel, setNotePanel] = useState<{ scope: string; request: true | NoteQuote; excerptID?: string }>()
+  const [conclusionDraftScope, setConclusionDraftScope] = useState<string>()
+  const [conclusionsRevision, setConclusionsRevision] = useState(0)
   const activeNotePanel = notePanel?.scope === readingScope ? notePanel : undefined
   const branchRequest = useRef<AbortController | null>(null)
   const branchAttempt = useRef<{ signature: string; key: string } | null>(null)
@@ -312,13 +315,18 @@ export function Learn({
     if (container) container.scrollTop = container.scrollHeight
   }
 
-  function send(content: string, retry?: Message, reference?: string) {
+  function send(content: string, retry?: Message, reference?: string, conclusionID?: string) {
     if (branchRequest.current) return
-    const request = conversationSession.send(content, nodeID, onRestCommitted, retry, reference, !!branch)
+    const request = conversationSession.send(content, nodeID, onRestCommitted, retry, reference, !!branch, conclusionID)
     if (!request) return
     entrance.current = { request, scope: draftKey, question: !retry }
     followLatest()
-    if (!retry && content.trim() === draft.trim()) updateDraft('')
+    if (!retry && !conclusionID && content.trim() === draft.trim()) updateDraft('')
+  }
+
+  function continueFromConclusion(item: StageConclusion) {
+    const prompt = item.conclusion.status === 'pending' ? '从阶段结论继续验证这个问题。' : '沿着这条阶段结论继续学习。'
+    send(prompt, undefined, undefined, item.id)
   }
 
   async function openQuestionBranch(input: BranchInput) {
@@ -459,6 +467,8 @@ export function Learn({
             <button type="button" className="learning-space-goal-path" aria-label="学习笔记" aria-haspopup="dialog" onClick={() => openNotes()}>
               <Icon name="pencil" size={15} /><span>笔记</span>
             </button>
+            {branch && <button type="button" className="learning-space-goal-path" aria-label="整理分支结论" aria-haspopup="dialog"
+              onClick={() => setConclusionDraftScope(readingScope)}>整理结论</button>}
             <button type="button" className="knowledge-cards-entry" onClick={() => knowledge.showIndex()} aria-haspopup="dialog">
               <Icon name="book" size={15} /><span>知识卡片</span>
             </button>
@@ -488,6 +498,9 @@ export function Learn({
           </div>
         </div>
         {historicalVersion !== undefined && <p className="learning-space-history-note">历史路径 · 第 {historicalVersion} 版</p>}
+        {!branch && <StageConclusionSummary key={readingScope} goalID={goal.id} stepID={step.id} revision={conclusionsRevision}
+          disabled={streaming || loading || recovering} onContinue={continueFromConclusion} onUnauthorized={onUnauthorized}
+          onOrigin={item => onOpenNoteOrigin(item.origin)} />}
         {!branch && <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
           {titleClipped && <strong>{stage}</strong>}
           <p>{step.description}</p>
@@ -612,7 +625,15 @@ export function Learn({
       <LearningNotes key={`note.${readingScope}`} userID={readingPositions.userID} goalID={goal.id} nodeID={nodeID}
         title={branch?.title ?? stage} branch={!!branch} request={activeNotePanel?.request} focusExcerptID={activeNotePanel?.excerptID}
         onEdit={() => openNotes()} onDismiss={() => setNotePanel(undefined)} onUnauthorized={onUnauthorized}
-        onOrigin={visitNoteOrigin} onOpenNote={onOpenNote} />
+        onOrigin={visitNoteOrigin} onOpenNote={onOpenNote}
+        onConclusionsChanged={() => setConclusionsRevision(revision => revision + 1)}
+        onContinueConclusion={streaming || loading || recovering ? undefined : continueFromConclusion} />
+      {branch && conclusionDraftScope === readingScope && <ConclusionDraftDialog key={readingScope} goalID={goal.id}
+        branchID={branch.id} branchTitle={branch.title} onUnauthorized={onUnauthorized}
+        onClose={() => setConclusionDraftScope(undefined)} onSaved={() => {
+          setConclusionDraftScope(undefined)
+          visitAncestor(step.id)
+        }} />}
     </section>
   )
 }

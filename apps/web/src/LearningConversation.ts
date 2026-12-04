@@ -70,11 +70,14 @@ export class LearningConversation {
     }
   }
 
-  send(content: string, stepID: string, onRestCommitted: () => void, retry?: Message, replyToID?: string, isBranch?: boolean) {
+  send(content: string, stepID: string, onRestCommitted: () => void, retry?: Message, replyToID?: string, isBranch?: boolean, conclusionID?: string) {
     const text = content.trim()
     if (!text || this.disposed || this.reply || this.snapshot.loading) return
     const requestID = retry?.request_id ?? crypto.randomUUID()
-    const input: ReplyInput = { content: retry?.content ?? text, step_id: retry ? retry.step_id : stepID, reply_to_id: retry ? retry.reply_to_id : replyToID }
+    const input: ReplyInput = {
+      content: retry?.content ?? text, step_id: retry ? retry.step_id : stepID, reply_to_id: retry ? retry.reply_to_id : replyToID,
+      conclusion_id: retry ? retry.conclusion_id : conclusionID,
+    }
     const controller = new AbortController()
     this.reply = controller
     this.history?.abort()
@@ -82,7 +85,8 @@ export class LearningConversation {
       ...input, id: `${requestID}-user`, request_id: requestID, role: 'user', status: 'completed', sources: [], created_at: new Date().toISOString(),
       is_branch: retry?.is_branch ?? isBranch,
     }
-    const assistant: Message = { ...user, id: `${requestID}-assistant`, role: 'assistant', content: '', status: 'streaming', reply_to_id: undefined }
+    const assistant: Message = { ...user, id: `${requestID}-assistant`, role: 'assistant', content: '', status: 'streaming',
+      reply_to_id: undefined, conclusion_id: undefined }
     const messages = retry
       ? this.snapshot.messages.map(item => item.request_id === requestID && item.role === 'assistant' ? { ...assistant, id: item.id, created_at: item.created_at } : item)
       : [...this.snapshot.messages, user, assistant]
