@@ -287,24 +287,33 @@ function beginPetDrag(x, y) {
   if (petWalk || !Number.isFinite(x) || !Number.isFinite(y)) return
   clearTimeout(petMoveTimer)
   petMoveTimer = undefined
-  const { width, height } = figureOnScreen()
-  petDrag = { x: Math.round(clamp(x, 0, 1) * width), y: Math.round(clamp(y, 0, 1) * height), moved: false }
+  const { width, height } = petLayout.figure
+  petDrag = {
+    offsetX: Math.round(clamp(x, 0, 1) * width),
+    offsetY: Math.round(clamp(y, 0, 1) * height),
+    moved: false,
+    needsLayout: false,
+  }
 }
 
-function movePetDrag() {
+function movePetDrag(x, y, dropping = false) {
   const drag = petDrag
-  if (!drag) return
+  if (!drag || !Number.isFinite(x) || !Number.isFinite(y)) return
+  const pointer = { x: Math.round(x), y: Math.round(y) }
+  const position = { x: pointer.x - drag.offsetX, y: pointer.y - drag.offsetY }
   drag.moved = true
-  // Electron reports the pointer and window position in the same screen coordinates.
-  const cursor = screen.getCursorScreenPoint()
-  movePetFigure({ x: cursor.x - drag.x, y: cursor.y - drag.y })
+  if (dropping) {
+    const { workArea } = screen.getDisplayNearestPoint(pointer)
+    movePetFigure(fitPetIntoWorkArea({ ...petLayout.figure, ...position }, workArea))
+  } else {
+    movePetFigure(position)
+  }
 }
 
-function endPetDrag(released = false) {
-  if (released && petDrag?.moved) movePetDrag()
-  const moved = petDrag?.moved
+function endPetDrag() {
+  const drag = petDrag
   petDrag = undefined
-  if (!moved) return
+  if (!drag || (!drag.moved && !drag.needsLayout)) return
   arrangePet(petLayout.expanded, true)
   savePetPosition()
 }
@@ -397,7 +406,11 @@ function savePetPosition() {
 function fitAfterDisplayChange(display) {
   if (quitting || !pet || pet.isDestroyed()) return
   finishWalkAfterDisplayChange(display)
-  if (petWalk || petDrag) return
+  if (petWalk) return
+  if (petDrag) {
+    petDrag.needsLayout = true
+    return
+  }
   arrangePet(petLayout.expanded, true)
   savePetPosition()
 }
@@ -567,8 +580,11 @@ app.whenReady().then(() => {
   ipcMain.on('pet:drag', (event, request) => {
     if (!fromWindow(event, pet) || petHidden || quitting) return
     if (request?.phase === 'start') beginPetDrag(request.x, request.y)
-    else if (request?.phase === 'move') movePetDrag()
-    else if (request?.phase === 'end' || request?.phase === 'cancel') endPetDrag(request.phase === 'end')
+    else if (request?.phase === 'move') movePetDrag(request.x, request.y)
+    else if (request?.phase === 'end') {
+      movePetDrag(request.x, request.y, true)
+      endPetDrag()
+    } else if (request?.phase === 'cancel') endPetDrag()
   })
   ipcMain.on('pet:start-walk', (event, automatic) => { if (fromWindow(event, pet)) startPetWalk(automatic === true) })
   ipcMain.on('pet:return-from-walk', (event, immediately) => {

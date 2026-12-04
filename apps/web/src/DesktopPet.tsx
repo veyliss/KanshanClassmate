@@ -36,7 +36,7 @@ type PetGesture = GesturePlayback & { automatic: boolean }
 type PanelView = 'study' | 'play' | 'search' | 'focus' | 'wardrobe' | 'review' | 'breathing' | 'walk-settings'
 type WalkPhase = 'stopped' | 'walking' | 'looking' | 'returning'
 type SearchReading = { id: number; top: number; block?: { index: number; offset: number } }
-type PetDrag = { phase: 'start'; x: number; y: number } | { phase: 'move' | 'end' | 'cancel' }
+type PetDrag = { phase: 'start' | 'move' | 'end'; x: number; y: number } | { phase: 'cancel' }
 
 const dragThreshold = 5
 const interactions = ['wave', 'peek', 'hop', 'nod'] as const
@@ -519,18 +519,18 @@ export function DesktopPet() {
     headHovered.current = false
   }
 
-  const releasePetPointer = useCallback((released: boolean) => {
+  const releasePetPointer = useCallback((position?: { x: number; y: number }) => {
     const pointer = petPointer.current
     if (!pointer) return
     petPointer.current = undefined
-    desktop?.dragPet?.({ phase: released ? 'end' : 'cancel' })
+    desktop?.dragPet?.(position ? { phase: 'end', ...position } : { phase: 'cancel' })
     setDragging(false)
     const button = toggleButton.current
     if (button?.hasPointerCapture(pointer.id)) button.releasePointerCapture(pointer.id)
   }, [desktop])
 
   useEffect(() => {
-    const cancel = () => releasePetPointer(false)
+    const cancel = () => releasePetPointer()
     window.addEventListener('blur', cancel)
     return () => window.removeEventListener('blur', cancel)
   }, [releasePetPointer])
@@ -544,27 +544,37 @@ export function DesktopPet() {
     const button = event.currentTarget
     const bounds = button.getBoundingClientRect()
     button.setPointerCapture(event.pointerId)
-    petPointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
+    petPointer.current = { id: event.pointerId, x: event.screenX, y: event.screenY }
     desktop.dragPet({ phase: 'start', x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height })
   }
 
-  function movePetPointer(event: PointerEvent<HTMLButtonElement>) {
+  function isPetDrag(event: PointerEvent<HTMLButtonElement>) {
     const pointer = petPointer.current
-    if (!pointer) {
+    return pointer?.id === event.pointerId &&
+      (suppressDragClick.current || Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) >= dragThreshold)
+  }
+
+  function movePetPointer(event: PointerEvent<HTMLButtonElement>) {
+    if (!petPointer.current) {
       trackHead(event)
       return
     }
-    if (event.pointerId !== pointer.id) return
+    if (!isPetDrag(event)) return
     if (!suppressDragClick.current) {
-      if (Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) < dragThreshold) return
       suppressDragClick.current = true
       setDragging(true)
     }
-    desktop?.dragPet?.({ phase: 'move' })
+    desktop?.dragPet?.({ phase: 'move', x: event.screenX, y: event.screenY })
   }
 
   function finishPetPointer(event: PointerEvent<HTMLButtonElement>) {
-    if (event.pointerId === petPointer.current?.id) releasePetPointer(event.type === 'pointerup')
+    if (event.pointerId !== petPointer.current?.id) return
+    if (event.type === 'pointerup' && isPetDrag(event)) {
+      suppressDragClick.current = true
+      releasePetPointer({ x: event.screenX, y: event.screenY })
+    } else {
+      releasePetPointer()
+    }
   }
 
   function trackHead(event: PointerEvent<HTMLButtonElement>) {
