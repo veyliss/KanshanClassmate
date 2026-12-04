@@ -79,6 +79,8 @@
 
 第四批「学习闭环可靠性与回访」已通过本地模拟验收，覆盖普通教学降级、官方检索一致性、摘录定位与移除，以及 SQLite v13 → v14 迁移。[第四批验收](LEARNING-EXPERIENCE.md#第四批--学习闭环可靠性与回访)
 
+第五批「阶段结论」首版已通过本地模拟验收。覆盖已解决结论的应用练习、待验证问题的接续验证、原提问回访、引用回读和 SQLite v14 → v15 迁移。[阶段结论计划与验收](LEARNING-EXPERIENCE.md#第五批--阶段结论首版)
+
 ### 优先优化
 
 1. **补齐桌宠搜索交付。** 将已实现的 `POST /explore/search` 写入共享 OpenAPI。补实窗覆盖搜索空态、直答取消、点原文后失焦收起、重开以及会话失效。[搜索实现](../server/api/internal/handler/explore_search.go) · [桌面任务](WEB-TASKS.md#看山与桌面端)
