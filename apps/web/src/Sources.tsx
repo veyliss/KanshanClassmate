@@ -1,7 +1,7 @@
 import { sourceURL, type Source } from './api'
 import { Icon } from './Icon'
 
-export function Sources({ sources }: { sources: Source[] }) {
+export function Sources({ sources, numbers }: { sources: Source[]; numbers?: number[] }) {
   if (!sources.length) return null
   return (
     <details className="learning-space-sources">
@@ -15,7 +15,7 @@ export function Sources({ sources }: { sources: Source[] }) {
             <li key={source.id}>
               <div className="learning-space-source-heading">
                 <div className="learning-space-source-identity">
-                  <strong><span className="learning-space-source-number">[{index + 1}]</span> {title}</strong>
+                  <strong><span className="learning-space-source-number">[{numbers?.[index] ?? index + 1}]</span> {title}</strong>
                   {source.knowledge_base && <small className="learning-space-source-library">知识库 · {source.knowledge_base}</small>}
                   {site && <small className="learning-space-source-site">{site}</small>}
                 </div>

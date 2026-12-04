@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type Step } from './api'
+import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type NoteOrigin, type Step } from './api'
 import type { LearningConversation } from './LearningConversation'
 import { Icon } from './Icon'
 import { ChatComposer, learningPrompts } from './ChatComposer'
@@ -14,6 +14,7 @@ import { captureReadingPosition, conversationScrollState, restoreReadingPosition
 import { parseArrowFlow } from './lessonFlow'
 import { BranchNavigator, BranchTrail } from './LearningBranches'
 import { saveRecentBranch, studyStorageKey } from './recentLessons'
+import { LearningNotes, type NoteQuote } from './LearningNotes'
 import './learn.css'
 
 type Props = {
@@ -31,6 +32,7 @@ type Props = {
   onOpenBranch: (id: string) => void
   onOpenAncestor: (id: string, sourceID?: string) => void
   onBranchCreated: (branch: BranchLocation) => void
+  onOpenNoteOrigin: (origin: NoteOrigin) => void
   onState: (state: CompanionState) => void
   onUnauthorized: (cause: unknown) => Promise<void>
   completing: boolean
@@ -75,7 +77,7 @@ function contextualPrompts(content: string) {
 export function Learn({
   conversationSession, readingPositions, onOpenPartner, headerLeading, goalContext, onOpenPath, focusVersion, goal, step, onState,
   onUnauthorized, completing, completed, onComplete, nextStage, promptRequest, reviewID, onExitReview, onRestCommitted,
-  historicalVersion, retired, branch, focusMessageID, onOpenBranch, onOpenAncestor, onBranchCreated,
+  historicalVersion, retired, branch, focusMessageID, onOpenBranch, onOpenAncestor, onBranchCreated, onOpenNoteOrigin,
 }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const { messages, loading, activeRequest, recovering, error, errorStepID, emptySourcesFor, companionState } =
@@ -97,6 +99,7 @@ export function Learn({
   const [children, setChildren] = useState<{ parent: string; items: Branch[] }>()
   const [branchError, setBranchError] = useState('')
   const [openingBranch, setOpeningBranch] = useState(false)
+  const [notePanel, setNotePanel] = useState<{ scope: string; request: true | NoteQuote }>()
   const branchRequest = useRef<AbortController | null>(null)
   const branchAttempt = useRef<{ signature: string; key: string } | null>(null)
   const lastFocus = useRef<string | undefined>(undefined)
@@ -205,16 +208,8 @@ export function Learn({
   }, [messages, loading, readingMode, readingScope, positionKey, readingPositions])
 
   useLayoutEffect(() => {
-    const container = conversation.current
     if (!focusMessageID) { lastFocus.current = undefined; return }
-    if (!container || lastFocus.current === focusMessageID) return
-    const target = container.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusMessageID)}"]`)
-    if (target) {
-      lastFocus.current = focusMessageID
-      container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 12
-      target.focus({ preventScroll: true })
-      rememberReading(container)
-    }
+    if (lastFocus.current !== focusMessageID && focusOriginalMessage(focusMessageID)) lastFocus.current = focusMessageID
   }, [focusMessageID, messages, readingScope])
 
   // Only the locally submitted turn gets an entrance. Its DOM identity survives SSE metadata and retries.
@@ -267,6 +262,16 @@ export function Learn({
     if (!content || restoredReading.current !== readingMode) return
     const atBottom = updateScrollMode(container)
     saveReading({ [positionKey]: atBottom ? null : captureReadingPosition(container, content) })
+  }
+
+  function focusOriginalMessage(messageID: string) {
+    const container = conversation.current
+    const target = container?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageID)}"]`)
+    if (!container || !target) return false
+    container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 12
+    target.focus({ preventScroll: true })
+    rememberReading(container)
+    return true
   }
 
   function visitBranch(id: string) {
@@ -367,6 +372,30 @@ export function Learn({
     setFilter({ scope: readingScope, allSteps: showAll })
   }
 
+  function openNotes(request: true | NoteQuote = true) {
+    setNotePanel({ scope: readingScope, request })
+  }
+
+  function excerptMessage(message: Message) {
+    openNotes({ kind: 'message', id: message.id, title: message.role === 'user' ? '我的提问' : '看山的回复',
+      text: message.content, citations: message.sources.map((source, index) => ({ number: index + 1, source })) })
+  }
+
+  function visitNoteOrigin(origin: NoteOrigin, card?: boolean) {
+    if (card && origin.card_id) {
+      knowledge.showCard(origin.card_id)
+      return
+    }
+    knowledge.close()
+    if (!origin.node_id || origin.node_id === nodeID) {
+      if (!origin.node_id && !branch) filterConversation(true)
+      const messageID = origin.message_id
+      if (messageID) requestAnimationFrame(() => focusOriginalMessage(messageID))
+      return
+    }
+    onOpenNoteOrigin(origin)
+  }
+
   function addReviewQuestion() {
     const value = draftWithReviewQuestion(draft)
     if (value === undefined) return false
@@ -412,6 +441,9 @@ export function Learn({
           </div>
           <div className="learning-space-header-tools">
             {!branch && <TopicQuestions key={`questions.${readingScope}`} goalID={goal.id} stepID={step.id} stageTitle={stage} onUnauthorized={onUnauthorized} />}
+            <button type="button" className="learning-space-goal-path" aria-label="学习笔记" aria-haspopup="dialog" onClick={() => openNotes()}>
+              <Icon name="pencil" size={15} /><span>笔记</span>
+            </button>
             <button type="button" className="knowledge-cards-entry" onClick={() => knowledge.showIndex()} aria-haspopup="dialog">
               <Icon name="book" size={15} /><span>知识卡片</span>
             </button>
@@ -504,6 +536,8 @@ export function Learn({
                           <Sources sources={message.sources} />
                           {message.request_id === emptySourcesFor && !message.sources.length && <span>这次检索暂无可用参考资料</span>}
                           {message.content && message.status !== 'streaming' && <CopyButton label="复制回复" getText={() => message.content} />}
+                          {message.status === 'completed' && message.content.trim() &&
+                            <button type="button" className="learning-note-link" onClick={() => excerptMessage(message)}>摘到笔记</button>}
                           {message.status === 'completed' && message.content.trim() && <button type="button" className="knowledge-cards-save" disabled={!card && !!knowledge.mutation}
                               onClick={() => card ? knowledge.showCard(card.id) : void knowledge.save(message.id)}>
                               <Icon name={card ? 'check' : 'plus'} size={14} />
@@ -517,6 +551,8 @@ export function Learn({
                           else void openQuestionBranch({ source_id: message.id })
                         }}><Icon name="route" size={14} />{linkedBranch ? '继续分支' : '开个分支'}</button>
                       )}
+                      {!assistant && message.status === 'completed' && message.content.trim() && message.id !== `${message.request_id}-user` &&
+                        <button type="button" className="learning-note-link branch-message-action" onClick={() => excerptMessage(message)}>摘到笔记</button>}
                       {message.status === 'failed' && <p className="learning-space-message-status">这一轮已中断，可以在下方重试。</p>}
                       {message === lastReply && followUps.length > 0 && <div className="learning-space-follow-ups" aria-label="跟进这条回复" role="group">
                         {followUps.map(prompt => <button key={prompt.label} type="button" onClick={() => prefill(prompt.replyText, message.id)}>
@@ -554,7 +590,12 @@ export function Learn({
         replyReference={replyReference} onRemoveReference={() => updateDraft(draft, null)}
         onChange={updateDraft} onPrefill={prefill} onSend={() => send(draft, undefined, replyToID ?? undefined)} onPause={() => conversationSession.pause()}
         onOpenBranch={() => void openQuestionBranch({ question: draft })} openingBranch={openingBranch} />
-      <KnowledgeCards goal={goal} branch={branch} state={knowledge} onUnauthorized={onUnauthorized} />
+      <KnowledgeCards goal={goal} branch={branch} state={knowledge} onUnauthorized={onUnauthorized} onExcerpt={card =>
+        openNotes({ kind: 'card', id: card.id, title: card.title, text: card.content,
+          citations: card.sources.map((source, index) => ({ number: index + 1, source })) })} />
+      <LearningNotes key={`note.${readingScope}`} userID={readingPositions.userID} goalID={goal.id} nodeID={nodeID}
+        title={branch?.title ?? stage} branch={!!branch} request={notePanel?.scope === readingScope ? notePanel.request : undefined}
+        onEdit={() => openNotes()} onDismiss={() => setNotePanel(undefined)} onUnauthorized={onUnauthorized} onOrigin={visitNoteOrigin} />
     </section>
   )
 }

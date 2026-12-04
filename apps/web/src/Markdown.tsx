@@ -110,11 +110,11 @@ const markdownComponents = {
   h1: MarkdownHeading, h2: MarkdownHeading, h3: MarkdownHeading, h4: MarkdownHeading, h5: MarkdownHeading, h6: MarkdownHeading,
 }
 
-export const Markdown = memo(function Markdown({ content, complete = true }: { content: string; complete?: boolean }) {
+export const Markdown = memo(function Markdown({ content, complete = true, allowImages = true }: { content: string; complete?: boolean; allowImages?: boolean }) {
   return (
     <div className="learning-space-markdown">
       <MessageSource.Provider value={{ content, complete }}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{content}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={allowImages ? undefined : ['img']} components={markdownComponents}>{content}</ReactMarkdown>
       </MessageSource.Provider>
     </div>
   )

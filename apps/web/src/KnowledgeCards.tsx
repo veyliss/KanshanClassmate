@@ -119,8 +119,8 @@ function previewExcerpt(value: string) {
   return value.replace(/^ {0,3}#{1,6}[ \t]+/gm, '').replace(/(\*\*|__)([^\n]*?)\1/g, '$2').trim()
 }
 
-export function KnowledgeCards({ goal, branch, state, onUnauthorized }: {
-  goal: Goal; branch?: { id: string; title: string }; state: CardState; onUnauthorized: Unauthorized
+export function KnowledgeCards({ goal, branch, state, onUnauthorized, onExcerpt }: {
+  goal: Goal; branch?: { id: string; title: string }; state: CardState; onUnauthorized: Unauthorized; onExcerpt: (card: KnowledgeCard) => void
 }) {
   const [detail, setDetail] = useState<KnowledgeCard | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -223,6 +223,7 @@ export function KnowledgeCards({ goal, branch, state, onUnauthorized }: {
               <Markdown content={currentDetail.content} />
               <div className="knowledge-cards-detail-sources"><Sources sources={currentDetail.sources} /></div>
               <div className="knowledge-cards-detail-actions"><CopyButton label="复制卡片" getText={() => currentDetail.content} />
+                <button type="button" className="learning-note-link" onClick={() => onExcerpt(currentDetail)}>摘到笔记</button>
                 {!confirming && <button type="button" ref={deleteButton} className="knowledge-cards-delete" disabled={!!state.mutation} onClick={() => setConfirming(true)}><Icon name="trash" size={14} />删除卡片</button>}
               </div>
               {confirming && <div className="knowledge-cards-confirm" role="group" aria-label="确认删除知识卡片">

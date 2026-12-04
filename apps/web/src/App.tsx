@@ -15,6 +15,7 @@ import {
   type Completion,
   type Goal,
   type Home,
+  type NoteOrigin,
   type PathVersion,
 } from './api'
 import { GoalForm } from './GoalForm'
@@ -502,6 +503,13 @@ export function App() {
     openLesson(goal.id, step.id, undefined, historicalPath, returningToStage ? undefined : id, anchor)
   }
 
+  function openNoteOrigin(origin: NoteOrigin) {
+    if (!goal || !origin.root_id) return
+    const path = historicalPath?.steps.some(item => item.id === origin.root_id) ? historicalPath : undefined
+    const destination = origin.node_id === origin.root_id ? undefined : origin.node_id
+    openLesson(goal.id, origin.root_id, undefined, path, destination, origin.message_id)
+  }
+
   function openCreatedBranch(location: BranchLocation) {
     if (!goal || !step || location.ancestors[0]?.id !== step.id) return
     setBranchResult({ goalID: goal.id, id: location.id, location })
@@ -807,7 +815,8 @@ export function App() {
                 goalContext={learningGoalContext} onOpenPath={() => openRoadmap(lessonGoal.id)}
                 goal={lessonGoal} step={step} branch={branch} focusMessageID={focusMessageID}
                 onOpenBranch={id => openLesson(lessonGoal.id, step.id, undefined, historicalPath, id)}
-                onOpenAncestor={openBranchAncestor} onBranchCreated={openCreatedBranch} onState={onLessonState} onUnauthorized={recoverSession}
+                onOpenAncestor={openBranchAncestor} onBranchCreated={openCreatedBranch} onOpenNoteOrigin={openNoteOrigin}
+                onState={onLessonState} onUnauthorized={recoverSession}
                 historicalVersion={historicalPath?.version} retired={!!historicalPath && !activeStage}
                 completed={step.completed || !!activeStage?.completed} completing={completing} onComplete={() => void completeStep()}
                 nextStage={followingStage && goal ? {

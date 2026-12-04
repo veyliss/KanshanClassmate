@@ -1,0 +1,94 @@
+.learning-note {
+  width: min(46rem, calc(100vw - 28px));
+  max-width: none;
+  max-height: min(88dvh, 58rem);
+  padding: 0;
+  border: 1px solid #c6d5c9;
+  border-radius: 16px;
+  background: #f7f8f4;
+  color: var(--chat-ink);
+  box-shadow: 0 16px 52px #193d3426;
+  overflow: hidden;
+}
+.learning-note[open] { display: flex; flex-direction: column; }
+.learning-note::backdrop { background: #142c264d; }
+.learning-note-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 17px clamp(15px, 3vw, 28px) 13px;
+  border-bottom: 1px solid var(--chat-line);
+}
+.learning-note-heading h2 { margin: 0; font-size: 1.22rem; }
+.learning-note-heading p, .learning-note-origin {
+  margin: 3px 0 0;
+  color: var(--chat-muted);
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+.learning-note .learning-note-close {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  color: var(--chat-ink);
+}
+.learning-note-main { min-height: 0; padding: 14px clamp(15px, 3vw, 28px) 21px; overflow: auto; overscroll-behavior: contain; }
+.learning-note-row, .learning-note-actions, .learning-note-excerpt-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.learning-note-editor-bar { margin-bottom: 12px; }
+.learning-note-switch { display: inline-flex; gap: 4px; }
+.learning-note-switch button, .learning-note-actions button { min-height: 34px; padding: 5px 10px; border-radius: 6px; }
+.learning-note-switch button[aria-pressed="true"] { background: #e7efe7; border-color: #c6d5c9; color: var(--chat-ink); }
+.learning-note-label { display: grid; gap: 6px; color: var(--chat-ink); font-size: .83rem; }
+.learning-note-label textarea, .learning-note-preview {
+  display: block;
+  width: 100%;
+  min-height: clamp(10rem, 29dvh, 19rem);
+  padding: 12px;
+  border: 1px solid #c6d5c9;
+  border-radius: 7px;
+  background: #fffefa;
+  color: var(--chat-ink);
+  font: inherit;
+  font-size: .96rem;
+  line-height: 1.66;
+  overflow-wrap: anywhere;
+}
+.learning-note-label textarea { height: clamp(10rem, 29dvh, 19rem); resize: vertical; }
+.learning-note textarea:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: 2px; }
+.learning-note-preview p:first-child { margin-top: 0; }
+.learning-note-muted { color: var(--chat-muted); font-size: .8rem; }
+.learning-note-error { padding: 9px 11px; margin: 8px 0 11px; border: 1px solid #ddc7b1; border-radius: 7px; color: #794621; background: #fbf3e9; font-size: .86rem; }
+.learning-note-error p, .learning-note-select > p { margin: 0 0 9px; }
+.learning-note-error pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 11rem; overflow: auto; }
+.learning-note-feedback { color: var(--chat-accent); font-size: .86rem; margin-bottom: 0; }
+.learning-note-select > p { font-size: .9rem; }
+.learning-note-citations { display: grid; gap: 6px; margin: 9px 0; padding: 7px 10px 10px; min-width: 0; border: 1px solid var(--chat-line); }
+.learning-note-citations legend, .learning-note-citations label { font-size: .83rem; }
+.learning-note-citations label { display: flex; align-items: flex-start; gap: 7px; overflow-wrap: anywhere; min-width: 0; }
+.learning-note-citations input { accent-color: var(--chat-accent); }
+.learning-note-actions { justify-content: flex-end; margin-top: 8px; }
+.learning-note-excerpts { border-top: 1px solid var(--chat-line); margin-top: 15px; padding-top: 11px; }
+.learning-note-excerpts h3 { margin: 0 0 10px; font-size: 1rem; }
+.learning-note-excerpts > ol { display: grid; gap: 15px; list-style: none; margin: 0; padding: 0; }
+.learning-note-excerpts > ol > li { padding-left: 11px; border-left: 2px solid #aec5b4; min-width: 0; overflow-wrap: anywhere; }
+.learning-note-excerpts .learning-space-markdown { font-size: .94rem; }
+.learning-note-excerpt-links { justify-content: flex-start; }
+.learning-space .learning-note-link {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 33px; padding: 4px 3px; color: var(--chat-accent); border: 0; background: transparent;
+  font-size: .81rem; text-decoration: underline; text-underline-offset: 3px;
+}
+.learning-space .learning-note-link:disabled { opacity: .55; }
+.learning-space .learning-note-link:hover:enabled { background: #e7efe7; }
+@media (max-width: 560px) {
+  .learning-note { width: calc(100vw - 16px); max-height: calc(100dvh - 20px); border-radius: 12px; }
+}
