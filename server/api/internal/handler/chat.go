@@ -192,16 +192,26 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 			KnowledgeTopic: strings.TrimSpace(lesson.Goal + " " + lesson.Stage),
 		})
 		if err != nil {
-			return nil, err
+			if intent.explicit || ctx.Err() != nil || !temporarySearchFailure(err) {
+				return nil, err
+			}
+			reply.SourceStatus = "unavailable"
+			sources = nil
 		}
 		if sources == nil {
 			sources = []provider.Source{}
 		}
-		if err = repository.SaveChatSources(ctx, api.db, reply.ID, sources); err != nil {
-			return nil, err
+		if len(sources) > 0 {
+			if err = repository.SaveChatSources(ctx, api.db, reply.ID, sources); err != nil {
+				return nil, err
+			}
 		}
 		reply.Sources = sources
-		if err = sendEvent(c, "sources", gin.H{"sources": sources}); err != nil {
+		frame := gin.H{"sources": sources}
+		if reply.SourceStatus != "" {
+			frame["source_status"] = reply.SourceStatus
+		}
+		if err = sendEvent(c, "sources", frame); err != nil {
 			return nil, err
 		}
 		if len(sources) > 0 && !encouraging {
@@ -211,6 +221,9 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 		}
 	}
 	turns := teachingPrompt(lesson, reply.Sources, history, input)
+	if reply.SourceStatus == "unavailable" {
+		turns[0].Content += "本轮知乎参考资料暂不可用。可以用通用知识继续讲解，明确区分通用解释与已经核验过的材料。本轮没有可引用的资料编号或链接。"
+	}
 	var draft strings.Builder
 	lastCheckpoint := time.Now()
 	err = api.teacher.Teach(ctx, turns, func(text string) error {
@@ -244,4 +257,17 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 		err = setState("idle")
 	}
 	return memory, err
+}
+
+func temporarySearchFailure(err error) bool {
+	var problem *provider.Error
+	if !errors.As(err, &problem) {
+		return false
+	}
+	switch problem.Code {
+	case "zhihu_unavailable", "zhihu_rate_limited", "zhihu_quota_exhausted":
+		return true
+	default:
+		return false
+	}
 }

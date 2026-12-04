@@ -20,6 +20,7 @@ type teachingProbe struct {
 	calls      int
 	searches   int
 	fail       bool
+	searchErr  error
 	lastPrompt []provider.Turn
 	lastSearch provider.SourceSearchOptions
 }
@@ -27,6 +28,9 @@ type teachingProbe struct {
 func (p *teachingProbe) SearchSources(_ context.Context, options provider.SourceSearchOptions) ([]provider.Source, error) {
 	p.searches++
 	p.lastSearch = options
+	if p.searchErr != nil {
+		return nil, p.searchErr
+	}
 	return []provider.Source{{ID: "upstream", Provider: "zhihu", Title: "Channel 的同步机制", Excerpt: "示例摘要", URL: "https://www.zhihu.com/question/123"}}, nil
 }
 func (p *teachingProbe) Teach(_ context.Context, turns []provider.Turn, send func(string) error) error {
@@ -83,6 +87,56 @@ func (f *lessonFixture) postInput(t *testing.T, user, key string, input gin.H) *
 	response := httptest.NewRecorder()
 	f.router.ServeHTTP(response, request)
 	return response
+}
+
+func TestTemporarySearchFailureKeepsOrdinaryTeachingAndMarksHistory(t *testing.T) {
+	for _, code := range []string{"zhihu_rate_limited", "zhihu_quota_exhausted", "zhihu_unavailable"} {
+		t.Run(code, func(t *testing.T) {
+			f := newLessonFixture(t)
+			f.teacher.searchErr = &provider.Error{Code: code, Message: "模拟检索失败"}
+			const question = "无缓冲通道为什么会阻塞？"
+			stream := f.post(t, "owner", "fallback", question).Body.String()
+			if !strings.Contains(stream, `"source_status":"unavailable"`) || !strings.Contains(stream, "event: done") ||
+				strings.Contains(stream, "event: error") || f.teacher.calls != 1 || f.teacher.searches != 1 {
+				t.Fatal(stream)
+			}
+			if !strings.Contains(f.teacher.lastPrompt[0].Content, "本轮知乎参考资料暂不可用") ||
+				!strings.Contains(f.teacher.lastPrompt[1].Content, `"sources":[]`) {
+				t.Fatal(f.teacher.lastPrompt)
+			}
+			history, err := repository.ChatHistory(t.Context(), f.db, "owner", "chat")
+			if err != nil || len(history) != 2 || history[1].SourceStatus != "unavailable" || len(history[1].Sources) != 0 {
+				t.Fatalf("history: %+v, %v", history, err)
+			}
+			replay := f.post(t, "owner", "fallback", question).Body.String()
+			if !strings.Contains(replay, `"source_status":"unavailable"`) || f.teacher.calls != 1 || f.teacher.searches != 1 {
+				t.Fatal(replay)
+			}
+			strict := f.post(t, "owner", "strict", "只查知乎，帮我找无缓冲 Channel 的原文。").Body.String()
+			if !strings.Contains(strict, `"code":"`+code+`"`) || strings.Contains(strict, "event: done") ||
+				f.teacher.calls != 1 || f.teacher.searches != 2 || !f.teacher.lastSearch.ZhihuOnly {
+				t.Fatal(strict)
+			}
+		})
+	}
+}
+
+func TestOfficialDocumentQueriesNormalizeSpacingAndPunctuation(t *testing.T) {
+	for _, input := range []string{
+		"请找 CSS position: sticky 的官方文档。",
+		"请找CSS position: sticky的官方文档。",
+		"请查CSS  position：sticky的官方文档。",
+		"请找「CSS position:sticky」的官方文档。",
+		"请找　CSS　position:sticky 的官方文档。",
+	} {
+		intent := lessonSourceIntent(input)
+		if query := lessonSearchQuery(repository.Lesson{}, input); query != "CSS position: sticky" || !intent.official {
+			t.Errorf("%q: query=%q, intent=%+v", input, query, intent)
+		}
+	}
+	if query := lessonSearchQuery(repository.Lesson{}, "搜索算法如何降低时间复杂度？"); !strings.HasPrefix(query, "搜索算法") {
+		t.Errorf("topic lost its prefix: %q", query)
+	}
 }
 
 func TestSelectedStageSurvivesRetryAndScopesSearch(t *testing.T) {

@@ -11,17 +11,18 @@ import (
 )
 
 type ChatMessage struct {
-	ID        string            `json:"id"`
-	RequestID string            `json:"request_id"`
-	StepID    string            `json:"step_id,omitempty"`
-	IsBranch  bool              `json:"is_branch,omitempty"`
-	ReplyToID string            `json:"reply_to_id,omitempty"`
-	Role      string            `json:"role"`
-	Content   string            `json:"content"`
-	Status    string            `json:"status"`
-	State     string            `json:"companion_state,omitempty"`
-	Sources   []provider.Source `json:"sources"`
-	CreatedAt string            `json:"created_at"`
+	ID           string            `json:"id"`
+	RequestID    string            `json:"request_id"`
+	StepID       string            `json:"step_id,omitempty"`
+	IsBranch     bool              `json:"is_branch,omitempty"`
+	ReplyToID    string            `json:"reply_to_id,omitempty"`
+	Role         string            `json:"role"`
+	Content      string            `json:"content"`
+	Status       string            `json:"status"`
+	State        string            `json:"companion_state,omitempty"`
+	Sources      []provider.Source `json:"sources"`
+	SourceStatus string            `json:"source_status,omitempty"`
+	CreatedAt    string            `json:"created_at"`
 }
 
 type ChatRound struct {
@@ -48,7 +49,7 @@ func chatGoal(ctx context.Context, tx *sql.Tx, userID, conversationID string) (s
 // Reading messages and sources in one query keeps their state consistent at the point of the snapshot.
 func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) ([]ChatMessage, error) {
 	query := `SELECT m.id,m.request_id,COALESCE(m.step_id,''),step.branch_parent_id IS NOT NULL,COALESCE(m.reply_to_id,''),m.role,m.content,m.status,COALESCE(m.companion_state,''),
-		strftime('%Y-%m-%dT%H:%M:%SZ',m.created_at),s.id,s.title,s.excerpt,s.url,s.knowledge_base
+		strftime('%Y-%m-%dT%H:%M:%SZ',m.created_at),COALESCE(m.source_status,''),s.id,s.title,s.excerpt,s.url,s.knowledge_base
 		FROM messages m LEFT JOIN learning_steps step ON step.id=m.step_id
 		LEFT JOIN source_refs s ON s.message_id=m.id WHERE m.conversation_id=?`
 	args := []any{conversationID}
@@ -66,7 +67,7 @@ func readMessages(ctx context.Context, tx *sql.Tx, conversationID, key string) (
 		var m ChatMessage
 		var id, title, excerpt, link, knowledgeBase sql.NullString
 		err = rows.Scan(&m.ID, &m.RequestID, &m.StepID, &m.IsBranch, &m.ReplyToID, &m.Role, &m.Content, &m.Status, &m.State, &m.CreatedAt,
-			&id, &title, &excerpt, &link, &knowledgeBase)
+			&m.SourceStatus, &id, &title, &excerpt, &link, &knowledgeBase)
 		if err != nil {
 			return nil, err
 		}
@@ -188,7 +189,7 @@ func StartReplyWithReference(ctx context.Context, db *sql.DB, userID, conversati
 		if _, err = tx.ExecContext(ctx, "DELETE FROM source_refs WHERE message_id=?", round.Reply.ID); err != nil {
 			return round, err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE messages SET content='',status='streaming',companion_state=NULL WHERE id=?", round.Reply.ID)
+		_, err = tx.ExecContext(ctx, "UPDATE messages SET content='',status='streaming',companion_state=NULL,source_status=NULL WHERE id=?", round.Reply.ID)
 	}
 	if err != nil {
 		return round, err
@@ -197,6 +198,7 @@ func StartReplyWithReference(ctx context.Context, db *sql.DB, userID, conversati
 	round.Reply.Content = ""
 	round.Reply.State = ""
 	round.Reply.Sources = []provider.Source{}
+	round.Reply.SourceStatus = ""
 	return round, tx.Commit()
 }
 
@@ -227,8 +229,8 @@ func FinishReply(ctx context.Context, db *sql.DB, userID string, reply ChatMessa
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE messages SET content=?,status=?,companion_state=? WHERE id=? AND status='streaming'
-		AND EXISTS (SELECT 1 FROM conversations c WHERE c.id=messages.conversation_id AND c.user_id=?)`, reply.Content, reply.Status, reply.State, reply.ID, userID)
+	res, err := tx.ExecContext(ctx, `UPDATE messages SET content=?,status=?,companion_state=?,source_status=NULLIF(?,'') WHERE id=? AND status='streaming'
+		AND EXISTS (SELECT 1 FROM conversations c WHERE c.id=messages.conversation_id AND c.user_id=?)`, reply.Content, reply.Status, reply.State, reply.SourceStatus, reply.ID, userID)
 	if err != nil {
 		return err
 	}

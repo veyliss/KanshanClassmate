@@ -40,6 +40,7 @@ type NoteOrigin struct {
 	RootID    string `json:"root_id,omitempty"`
 	MessageID string `json:"message_id,omitempty"`
 	CardID    string `json:"card_id,omitempty"`
+	ExcerptID string `json:"excerpt_id,omitempty"`
 }
 
 type NoteCitation struct {
@@ -113,6 +114,14 @@ func ReadLearningNote(ctx context.Context, db *sql.DB, userID, goalID, nodeID st
 		note.Excerpts = append(note.Excerpts, item)
 	}
 	return note, rows.Err()
+}
+
+func DeleteLearningNoteExcerpt(ctx context.Context, db *sql.DB, userID, goalID, nodeID, excerptID string) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM learning_note_excerpts WHERE id=? AND step_id=?
+		AND EXISTS (SELECT 1 FROM learning_steps s JOIN learning_goals g ON g.id=s.goal_id
+			WHERE s.id=learning_note_excerpts.step_id AND g.id=? AND g.user_id=?)`,
+		excerptID, nodeID, goalID, userID)
+	return err
 }
 
 func SaveLearningNote(ctx context.Context, db *sql.DB, userID, goalID, nodeID string, edit NoteEdit) (NoteEdit, error) {
@@ -270,10 +279,21 @@ func appendNoteSelection(ctx context.Context, tx *sql.Tx, nodeID, originID strin
 	if err != nil {
 		return NoteExcerpt{}, err
 	}
+	// Keep the original deduplication key so retries from older clients can
+	// attach the back link to the same carried excerpt.
 	digest := sha256.Sum256(append(snapshot, originID...))
 	key := hex.EncodeToString(digest[:])
 	existing, err := scanNoteExcerpt(tx.QueryRowContext(ctx,
 		"SELECT id, snapshot FROM learning_note_excerpts WHERE step_id=? AND dedup_key=?", nodeID, key))
+	if err == nil && origin.Kind == "branch" && originID != "" && existing.Origin.ExcerptID == "" {
+		_, err = tx.ExecContext(ctx, `UPDATE learning_note_excerpts SET snapshot=json_set(snapshot,'$.origin.excerpt_id',?) WHERE id=?`,
+			originID, existing.ID)
+		if err != nil {
+			return NoteExcerpt{}, err
+		}
+		existing.Origin.ExcerptID = originID
+		return existing, tx.Commit()
+	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return existing, err
 	}
@@ -286,6 +306,13 @@ func appendNoteSelection(ctx context.Context, tx *sql.Tx, nodeID, originID strin
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO learning_notes(step_id) VALUES(?) ON CONFLICT DO NOTHING", nodeID); err != nil {
 		return NoteExcerpt{}, err
+	}
+	if origin.Kind == "branch" && originID != "" {
+		item.Origin.ExcerptID = originID
+		snapshot, err = json.Marshal(item)
+		if err != nil {
+			return NoteExcerpt{}, err
+		}
 	}
 	item.ID = rand.Text()
 	if _, err := tx.ExecContext(ctx, "INSERT INTO learning_note_excerpts(id,step_id,dedup_key,snapshot) VALUES(?,?,?,?)",

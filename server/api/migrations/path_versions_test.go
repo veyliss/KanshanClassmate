@@ -63,7 +63,7 @@ func TestVersionSevenPreservesAllStageReferencesAndSeedsMembership(t *testing.T)
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	assertPathMigrationForeignKeys(t, db, 13)
+	assertPathMigrationForeignKeys(t, db, 14)
 	var version, steps, members, xp int
 	if err := db.QueryRowContext(ctx, `SELECT path_version,(SELECT COUNT(*) FROM learning_steps),
 		(SELECT COUNT(*) FROM path_version_steps WHERE goal_id='goal' AND version=1),
@@ -119,7 +119,7 @@ func TestVersionSevenPreservesAllStageReferencesAndSeedsMembership(t *testing.T)
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	assertPathMigrationForeignKeys(t, db, 13)
+	assertPathMigrationForeignKeys(t, db, 14)
 	if _, err := db.ExecContext(ctx, "INSERT INTO learning_records(step_id,xp_awarded) VALUES('missing',10)"); err == nil {
 		t.Fatal("the migrated connection stopped enforcing foreign keys")
 	}
@@ -152,7 +152,7 @@ func TestFailedPathMigrationRollsBackAndRestoresForeignKeys(t *testing.T) {
 	if err := Apply(ctx, db); err != nil {
 		t.Fatalf("repaired database could not retry the migration: %v", err)
 	}
-	assertPathMigrationForeignKeys(t, db, 13)
+	assertPathMigrationForeignKeys(t, db, 14)
 }
 
 func TestDynamicPathPositionsPreserveVersionNineHistory(t *testing.T) {
@@ -173,7 +173,7 @@ func TestDynamicPathPositionsPreserveVersionNineHistory(t *testing.T) {
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	assertPathMigrationForeignKeys(t, db, 13)
+	assertPathMigrationForeignKeys(t, db, 14)
 
 	_, err = db.ExecContext(ctx, `
 		WITH RECURSIVE positions(position) AS (

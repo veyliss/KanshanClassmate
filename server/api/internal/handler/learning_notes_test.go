@@ -104,7 +104,8 @@ func TestLearningNotesThroughRouter(t *testing.T) {
 	callLearning(t, f.router, "DELETE", "/knowledge-cards/"+card.ID, f.owner, "", "", 204)
 
 	bodyItem := payload[repository.NoteExcerpt](t, call("POST", notePath(child)+"/carry", map[string]string{"text": takeaway}, 200))
-	if bodyItem.Text != takeaway || bodyItem.Origin.NodeID != child || bodyItem.Origin.RootID != root || bodyItem.Origin.Kind != "branch" {
+	if bodyItem.Text != takeaway || bodyItem.Origin.NodeID != child || bodyItem.Origin.RootID != root ||
+		bodyItem.Origin.Kind != "branch" || bodyItem.Origin.ExcerptID != "" {
 		t.Fatalf("carry from branch body: %+v", bodyItem)
 	}
 	transfer := map[string]any{"excerpt_id": cardEntry.ID, "text": "发送与接收配合 [2]", "citation_numbers": []int{2}}
@@ -112,7 +113,7 @@ func TestLearningNotesThroughRouter(t *testing.T) {
 	call("POST", notePath(parent)+"/carry", transfer, 404)
 	callLearning(t, f.router, "POST", notePath(child)+"/carry", f.other, `{"text":"用实验验证接收会阻塞。"}`, "", 404)
 	carried := payload[repository.NoteExcerpt](t, call("POST", notePath(child)+"/carry", transfer, 200))
-	if !reflect.DeepEqual(carried.Citations, reply.Citations) || carried.Origin.NodeID != child ||
+	if !reflect.DeepEqual(carried.Citations, reply.Citations) || carried.Origin.NodeID != child || carried.Origin.ExcerptID != cardEntry.ID ||
 		payload[repository.NoteExcerpt](t, call("POST", notePath(child)+"/carry", transfer, 200)).ID != carried.ID {
 		t.Fatalf("carry evidence: %+v", carried)
 	}
@@ -139,5 +140,34 @@ func TestLearningNotesThroughRouter(t *testing.T) {
 	}
 	if note := read(root); note.NoteEdit != rootEdit || !reflect.DeepEqual(note.Excerpts, expectedEntries) {
 		t.Fatalf("historical note changed: %+v", note)
+	}
+
+	// A legacy snapshot has the same deduplication key and can gain its link
+	// when the same selection is carried again.
+	if _, err := f.db.ExecContext(t.Context(), `UPDATE learning_note_excerpts
+		SET snapshot=json_remove(snapshot,'$.origin.excerpt_id') WHERE id=?`, carried.ID); err != nil {
+		t.Fatal(err)
+	}
+	if note := read(root); len(note.Excerpts) != 2 || note.Excerpts[1].Origin.ExcerptID != "" {
+		t.Fatalf("could not read older carry snapshot: %+v", note)
+	}
+	restored := payload[repository.NoteExcerpt](t, call("POST", notePath(child)+"/carry", transfer, 200))
+	if !reflect.DeepEqual(restored, carried) || len(read(root).Excerpts) != 2 {
+		t.Fatalf("legacy retry inserted a duplicate or lost its back link: %+v", restored)
+	}
+	remove := "/excerpts/" + cardEntry.ID
+	callLearning(t, f.router, "DELETE", notePath(child)+remove, nil, "", "", 401)
+	callLearning(t, f.router, "DELETE", notePath(child)+remove, f.other, "", "", 204)
+	call("DELETE", notePath(root)+remove, nil, 204)
+	if len(read(child).Excerpts) != 3 {
+		t.Fatal("another user or note was able to remove the excerpt")
+	}
+	call("DELETE", notePath(child)+remove, nil, 204)
+	call("DELETE", notePath(child)+remove, nil, 204)
+	if note := read(child); len(note.Excerpts) != 2 || note.Revision != 1 {
+		t.Fatalf("removal affected another excerpt or the note text: %+v", note)
+	}
+	if note := read(root); note.NoteEdit != rootEdit || !reflect.DeepEqual(note.Excerpts, expectedEntries) {
+		t.Fatalf("removing the origin affected the carried snapshot: %+v", note)
 	}
 }

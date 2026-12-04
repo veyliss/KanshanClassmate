@@ -433,6 +433,7 @@ paths:
           description: |
             每帧使用 event 名和一行 JSON data，空行分隔。首帧 meta，随后 state、sources 和 delta 按生成进度出现。
             每次 sources 替换本轮的完整来源列表。正常终帧为 done，流已开启后发生错误时发送 error 并关闭。
+            普通教学的自动检索遇到限流、额度不足或暂时不可用时，sources 标记 source_status，随后继续讲解。终帧与历史保留该标记。
           content:
             text/event-stream:
               schema: {type: string}
@@ -466,6 +467,7 @@ paths:
                   required: [sources]
                   properties:
                     sources: {type: array, items: {$ref: '#/components/schemas/Source'}}
+                    source_status: {type: string, enum: [unavailable]}
                 delta:
                   type: object
                   required: [text]
@@ -671,6 +673,22 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/NoteExcerptLimit'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/steps/{step_id}/note/excerpts/{excerpt_id}:
+    parameters:
+      - $ref: '#/components/parameters/NoteGoalId'
+      - $ref: '#/components/parameters/NoteStepId'
+      - name: excerpt_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    delete:
+      operationId: deleteLearningNoteExcerpt
+      summary: 从指定学习笔记中移除摘录
+      description: 仅删除当前用户在指定节点的这一条摘录。原内容及带回其他笔记的副本保留。
+      responses:
+        '204': {description: 当前笔记已无这条摘录。标识不存在或不属于当前用户时也返回 204。}
+        '401': {$ref: '#/components/responses/Unauthorized'}
         '500': {$ref: '#/components/responses/StorageError'}
   /goals/{goal_id}/steps/{step_id}/note/carry:
     parameters:
@@ -1077,6 +1095,7 @@ components:
         status: {type: string, enum: [streaming, completed, failed]}
         companion_state: {$ref: '#/components/schemas/CompanionState'}
         sources: {type: array, items: {$ref: '#/components/schemas/Source'}}
+        source_status: {type: string, enum: [unavailable], description: 本轮自动检索暂不可用，教学已继续。}
         created_at: {type: string, format: date-time}
     KnowledgeCardSummary:
       type: object
@@ -1137,6 +1156,7 @@ components:
             root_id: {$ref: '#/components/schemas/Id'}
             message_id: {$ref: '#/components/schemas/Id'}
             card_id: {$ref: '#/components/schemas/Id'}
+            excerpt_id: {$ref: '#/components/schemas/Id', description: 带回主线时关联的来源分支摘录。旧摘录或来自分支正文时可省略。}
         citations:
           type: array
           items:

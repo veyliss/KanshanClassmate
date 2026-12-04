@@ -107,6 +107,8 @@ func lessonSourceIntent(input string) sourceIntent {
 }
 
 var searchLeadIn = regexp.MustCompile(`^(?:(?:麻烦|请|能不能|可以|我想知道|我想了解|我想|我还是不懂|我不太懂|我不明白|我有点卡住了|我卡住了|帮我|给我|在知乎(?:站内|上)?|知乎站内|全网|搜索一下|搜一下|查一下|找一下|找一些|找几篇|找几个|推荐几篇|找资料|查资料|找原文|查原文|找关于|查关于|继续解释|继续讲解|讲解|解释|关于|有关|为什么|如何)[\s：:]*|(?:搜索|检索|搜|查|找)[\s：:]+)+`)
+var searchActionBeforeIdentifier = regexp.MustCompile(`^(?:搜索|检索|搜|查|找)([\x60“「『"']?[a-zA-Z0-9])`)
+var searchIdentifierColon = regexp.MustCompile(`([a-zA-Z0-9_])\s*[:：]\s*([a-zA-Z0-9_])`)
 var searchQuestionWords = strings.NewReplacer("的知乎原文", "", "知乎的原文", "", "知乎原文", "", "有没有原文链接", "", "有没有参考资料", "", "的参考资料", "", "是什么", "", "有推荐吗", "", "给个例子", "")
 var searchScopeClause = regexp.MustCompile(`^(?:请)?(?:只|仅)(?:在|查|搜|看|用|限于|限)?\s*知乎(?:站内)?(?:原文|的原文|搜索|资料)?$`)
 var searchDocumentTail = regexp.MustCompile(`(?:的\s*)?(?:官方文档|官方手册|官方资料|官网文档|官方规范|标准原文|规范原文|参考资料|原文链接|资料|文章)$`)
@@ -128,20 +130,23 @@ func searchKeywords(input string) string {
 	clauses := strings.FieldsFunc(input, func(r rune) bool { return strings.ContainsRune("，,。！？!?；;\n", r) })
 	var terms []string
 	for _, clause := range clauses {
-		clause = strings.TrimSpace(clause)
+		clause = strings.Join(strings.Fields(clause), " ")
 		if wantsRest(clause) || learningMemory(clause, "") != nil || searchScopeClause.MatchString(clause) || reportedRestClause.MatchString(clause) ||
 			startsWithAny(strings.TrimPrefix(clause, "我"), "不想休息", "不用休息", "不需要休息", "先不休息", "别让我休息") {
 			continue
 		}
 		text := searchQuestionWords.Replace(searchLeadIn.ReplaceAllString(clause, ""))
+		text = searchActionBeforeIdentifier.ReplaceAllString(text, "$1")
 		text = strings.TrimRight(strings.TrimSpace(text), "：:、。？?！!吗呢")
 		text = strings.TrimSpace(searchDocumentTail.ReplaceAllString(text, ""))
+		text = strings.Trim(text, "\x60“”「」『』\"'")
+		text = searchIdentifierColon.ReplaceAllString(text, "$1: $2")
 		switch text {
 		case "", "这个", "这个概念", "这点", "这部分", "这是什么", "那是什么意思", "它", "那", "谢谢", "好的",
 			"原文", "找", "查", "搜", "继续学习", "我还想继续学习", "具体", "详细点", "能举个例子", "可以举个例子", "该怎么回答", "同学说", "老师说":
 			continue
 		}
-		terms = append(terms, text)
+		terms = append(terms, strings.Fields(text)...)
 	}
 	return strings.Join(terms, " ")
 }

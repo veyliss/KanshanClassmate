@@ -21,6 +21,7 @@ func registerLearningNotes(routes *gin.RouterGroup, db *sql.DB) {
 	routes.GET(path, api.read)
 	routes.PUT(path, api.save)
 	routes.POST(path+"/excerpts", api.excerpt)
+	routes.DELETE(path+"/excerpts/:excerpt_id", api.removeExcerpt)
 	routes.POST(path+"/carry", api.carry)
 }
 
@@ -86,6 +87,16 @@ func (api learningNotesAPI) excerpt(c *gin.Context) {
 	item, err := repository.AddLearningNoteExcerpt(c.Request.Context(), api.db, c.GetString("user_id"), c.Param("goal_id"), c.Param("step_id"),
 		input.Kind, input.ID, input.NoteSelection)
 	noteResult(c, item, err)
+}
+
+func (api learningNotesAPI) removeExcerpt(c *gin.Context) {
+	err := repository.DeleteLearningNoteExcerpt(c.Request.Context(), api.db,
+		c.GetString("user_id"), c.Param("goal_id"), c.Param("step_id"), c.Param("excerpt_id"))
+	if err != nil {
+		storageFailure(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (api learningNotesAPI) carry(c *gin.Context) {
