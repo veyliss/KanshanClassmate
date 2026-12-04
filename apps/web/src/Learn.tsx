@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type NoteExcerpt, type NoteOrigin, type StageConclusion, type Step } from './api'
+import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type LearningResultKind, type Message, type NoteExcerpt, type NoteOrigin, type StageConclusion, type Step } from './api'
 import type { LearningConversation, SendOptions } from './LearningConversation'
 import { Icon } from './Icon'
 import { ChatComposer, learningPrompts } from './ChatComposer'
@@ -16,6 +16,7 @@ import { BranchNavigator, BranchTrail } from './LearningBranches'
 import { saveRecentBranch, studyStorageKey } from './recentLessons'
 import { LearningNotes, type NoteLocation, type NoteQuote } from './LearningNotes'
 import { ConclusionDraftDialog, StageConclusionSummary } from './StageConclusions'
+import { clearSentEvidence, ConfirmLearningResultDialog, evidenceLabels, LearningEvidenceDialog, resultLabels } from './LearningResults'
 import { readStudyDraft, saveStudyDraft } from './studyDrafts'
 import './learn.css'
 
@@ -36,7 +37,7 @@ type Props = {
   onBranchCreated: (branch: BranchLocation) => void
   onOpenNoteOrigin: (origin: NoteOrigin) => void
   selectedConclusionID: string | null
-  onConclusionSaved: (id: string) => void
+  onSelectConclusion: (id: string) => void
   noteLocation?: NoteLocation
   onOpenNote: (location: NoteLocation) => void
   onNoteLocationHandled: () => void
@@ -92,7 +93,7 @@ export function Learn({
   conversationSession, readingPositions, onOpenPartner, headerLeading, goalContext, onOpenPath, focusVersion, goal, step, onState,
   onUnauthorized, completing, completed, onComplete, nextStage, promptRequest, reviewID, onExitReview, onRestCommitted,
   historicalVersion, retired, branch, focusMessageID, onOpenBranch, onOpenAncestor, onBranchCreated, onOpenNoteOrigin,
-  selectedConclusionID, onConclusionSaved, noteLocation, onOpenNote, onNoteLocationHandled,
+  selectedConclusionID, onSelectConclusion, noteLocation, onOpenNote, onNoteLocationHandled,
 }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const { messages, loading, historyLoaded, activeRequest, recovering, error, errorStepID, emptySourcesFor, companionState } =
@@ -124,6 +125,9 @@ export function Learn({
   const [openingBranch, setOpeningBranch] = useState(false)
   const [notePanel, setNotePanel] = useState<{ scope: string; request: true | NoteQuote; excerptID?: string }>()
   const [conclusionDraftScope, setConclusionDraftScope] = useState<string>()
+  const [evidenceDialog, setEvidenceDialog] = useState<{ scope: string; kind: LearningResultKind; question: Message }>()
+  const [resultDialog, setResultDialog] = useState<{ scope: string; feedbackID: string }>()
+  const [resultNotice, setResultNotice] = useState('')
   const [conclusionsRevision, setConclusionsRevision] = useState(0)
   const activeNotePanel = notePanel?.scope === readingScope ? notePanel : undefined
   const branchRequest = useRef<AbortController | null>(null)
@@ -162,6 +166,9 @@ export function Learn({
     setBranchError('')
     setOpeningBranch(false)
     setConclusionDraftScope(undefined)
+    setEvidenceDialog(undefined)
+    setResultDialog(undefined)
+    setResultNotice('')
     return () => {
       branchRequest.current?.abort()
       branchRequest.current = null
@@ -178,6 +185,10 @@ export function Learn({
       setQuiz({ key: quizKey, draft: undefined })
     }
   }, [quizAdmitted, quizKey])
+
+  useEffect(() => {
+    for (const message of messages) clearSentEvidence(readingPositions.userID, message)
+  }, [messages, readingPositions.userID])
 
   const branchCount = branch?.branch_count ?? step.branch_count ?? 0
   useEffect(() => {
@@ -359,7 +370,7 @@ export function Learn({
 
   function continueFromConclusion(item: StageConclusion) {
     const prompt = item.conclusion.status === 'pending' ? '从阶段结论继续验证这个问题。' : '沿着这条阶段结论继续学习。'
-    send(prompt, { conclusionID: item.id })
+    if (send(prompt, { conclusionID: item.id, conclusionStatus: item.conclusion.status })) onSelectConclusion(item.id)
   }
 
   async function openQuestionBranch(input: BranchInput) {
@@ -407,6 +418,7 @@ export function Learn({
   const stageNumber = goal.steps.findIndex(item => item.id === step.id) + 1
   const hasOtherSteps = !branch && messages.some(item => !item.is_branch && item.step_id !== nodeID)
   const displayedMessages = allSteps ? messages.filter(item => !item.is_branch) : messages.filter(item => item.step_id === nodeID)
+  const questionsByRequest = new Map(displayedMessages.filter(item => item.role === 'user').map(item => [item.request_id, item]))
   const lastReply = displayedMessages.at(-1)
   const followUps = !streaming && lastReply?.role === 'assistant' && lastReply.step_id === nodeID &&
     lastReply.status === 'completed' && lastReply.content.trim() ? contextualPrompts(lastReply.content) : []
@@ -479,10 +491,10 @@ export function Learn({
     onOpenNoteOrigin(origin)
   }
 
-  function addReviewQuestion() {
-    const value = draftWithReviewQuestion(draft)
+  function addReviewQuestion(feedbackID?: string) {
+    const value = draftWithReviewQuestion(draft, !!feedbackID)
     if (value === undefined) return false
-    updateDraft(value, null)
+    updateDraft(value, feedbackID ?? null)
     composerInput.current?.focus({ preventScroll: true })
     return true
   }
@@ -568,7 +580,7 @@ export function Learn({
         {!branch && <StageConclusionSummary key={readingScope} goalID={goal.id} stepID={step.id} revision={conclusionsRevision}
           selectedID={selectedConclusionID} disabled={streaming || loading || recovering}
           onContinue={continueFromConclusion} onUnauthorized={onUnauthorized}
-          onOrigin={item => onOpenNoteOrigin(item.origin)} />}
+          onOrigin={item => onOpenNoteOrigin(item.origin)} onResultOrigin={focusOriginalMessage} />}
         {!branch && <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
           {titleClipped && <strong>{stage}</strong>}
           <p>{step.description}</p>
@@ -578,7 +590,7 @@ export function Learn({
         </div>}
       </header>
       {reviewID && <LearningReview key={`${reviewID}:${goal.id}:${nodeID}`} taskID={reviewID} goalID={goal.id} stepID={nodeID}
-        onUnauthorized={onUnauthorized} onQuestion={addReviewQuestion} onExit={() => {
+        onUnauthorized={onUnauthorized} onQuestion={addReviewQuestion} onResultOrigin={focusOriginalMessage} onExit={() => {
           onExitReview()
           requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
         }} />}
@@ -622,6 +634,11 @@ export function Learn({
                 const stageChanged = allSteps && (index === 0 || displayedMessages[index - 1].step_id !== message.step_id)
                 const messageStage = stageChanged && goal.steps.find(item => item.id === message.step_id)
                 const linkedBranch = children?.parent === nodeID && children.items.find(item => item.source_id === message.id)
+                const question = questionsByRequest.get(message.request_id)
+                const evidenceForID = question?.evidence_for_id
+                const evidenceKind = question?.excerpt_id ? 'quiz' : question?.conclusion_status === 'pending' ? 'conclusion' : undefined
+                const result = message.learning_result
+                const canRecord = assistant && message.status === 'completed' && message.step_id === nodeID
                 return (
                   <div key={messageKey} data-message-key={messageKey} data-message-id={message.id} tabIndex={-1}>
                     {stageChanged && <p className="learning-space-message-stage">{messageStage ? messageStage.title : '早期对话'}</p>}
@@ -648,6 +665,22 @@ export function Learn({
                             </button>}
                         </div>
                       )}
+                      {canRecord && (evidenceKind || evidenceForID || result) && <div className="learning-result-action">
+                        {evidenceKind && <button type="button" className="learning-note-link" disabled={streaming || loading || recovering}
+                          onClick={() => setEvidenceDialog({ scope: readingScope, kind: evidenceKind, question: message })}>
+                          {evidenceLabels[evidenceKind]}
+                        </button>}
+                        {evidenceForID && <>
+                          <button type="button" className="learning-note-link" onClick={() => focusOriginalMessage(evidenceForID)}>
+                            回看题目
+                          </button>
+                          <button type="button" className="learning-note-link" disabled={streaming || loading || recovering}
+                            onClick={() => setResultDialog({ scope: readingScope, feedbackID: message.id })}>确认学习结果</button>
+                        </>}
+                        {result && <button type="button" className="learning-note-link" onClick={() => focusOriginalMessage(result.feedback_id)}>
+                          {resultLabels[result.status]} · 回看结果对话
+                        </button>}
+                      </div>}
                       {!assistant && message.step_id === nodeID && message.id !== `${message.request_id}-user` && (
                         <button type="button" className="text-button branch-message-action" disabled={openingBranch} onClick={() => {
                           if (linkedBranch) visitBranch(linkedBranch.id)
@@ -686,6 +719,7 @@ export function Learn({
         </div>
       )}
       {prefillError && <p className="learning-space-error" role="status">{prefillError}</p>}
+      {resultNotice && <p className="learning-space-recovery" role="status">{resultNotice}</p>}
       {branchError && <p className="learning-space-error" role="alert">{branchError}</p>}
       {openingBranch && <p className="learning-space-recovery" role="status">正在开分支…</p>}
       {!streaming && retryMessage && retryMessage.request_id !== editingQuiz?.requestID && (
@@ -709,15 +743,29 @@ export function Learn({
         title={branch?.title ?? stage} branch={!!branch} request={activeNotePanel?.request} focusExcerptID={activeNotePanel?.excerptID}
         onEdit={() => openNotes()} onDismiss={() => setNotePanel(undefined)} onUnauthorized={onUnauthorized}
         onOrigin={visitNoteOrigin} onOpenNote={onOpenNote}
+        onResultOrigin={id => requestAnimationFrame(() => focusOriginalMessage(id))}
         onConclusionsChanged={() => setConclusionsRevision(revision => revision + 1)}
         onExcerptQuestion={prepareExcerptQuestion}
         onContinueConclusion={streaming || loading || recovering ? undefined : continueFromConclusion} />
+      {evidenceDialog?.scope === readingScope && <LearningEvidenceDialog key={evidenceDialog.question.id}
+        userID={readingPositions.userID} question={evidenceDialog.question} kind={evidenceDialog.kind}
+        onClose={() => setEvidenceDialog(undefined)} onSend={(content, requestID) =>
+          !!send(content, { requestID, evidenceForID: evidenceDialog.question.id })} />}
+      {resultDialog?.scope === readingScope && <ConfirmLearningResultDialog key={resultDialog.feedbackID}
+        conversationID={goal.conversation_id} feedbackID={resultDialog.feedbackID} onUnauthorized={onUnauthorized}
+        onClose={() => setResultDialog(undefined)} onSaved={(saved, conclusionID) => {
+          setResultDialog(undefined)
+          if (conclusionID) onSelectConclusion(conclusionID)
+          setConclusionsRevision(value => value + 1)
+          setResultNotice(saved.review_id && saved.status === 'needs_practice' ? '结果已记回，已加入薄弱点复习。' : `结果已记回，标为${resultLabels[saved.status]}。`)
+          void conversationSession.load()
+        }} />}
       {branch && conclusionDraftScope === readingScope && <ConclusionDraftDialog key={readingScope} goalID={goal.id} userID={readingPositions.userID}
         branchID={branch.id} branchTitle={branch.title} onUnauthorized={onUnauthorized}
         onClose={() => setConclusionDraftScope(undefined)} onSaved={saved => {
           setConclusionDraftScope(undefined)
           if (conversation.current) rememberReading(conversation.current)
-          onConclusionSaved(saved.id)
+          onSelectConclusion(saved.id)
         }} />}
     </section>
   )

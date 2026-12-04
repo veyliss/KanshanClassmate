@@ -1,0 +1,18 @@
+.learning-result-form { display: grid; gap: 10px; }
+.learning-result-form p { margin: 0; }
+.learning-result-form fieldset {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  min-inline-size: 0; margin: 0; border: 1px solid var(--chat-line);
+}
+.learning-result-form fieldset label { display: flex; gap: 5px; align-items: center; }
+.learning-result-form textarea { min-height: 100px; }
+.learning-result-question, .learning-result-evidence dd {
+  margin: 0; max-block-size: 10rem; overflow: auto; padding: 7px 9px;
+  background: var(--mist); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.learning-result-evidence { display: grid; gap: 5px; margin: 0; }
+.learning-result-evidence dt { margin-block-start: 2px; font-weight: 650; }
+.learning-result-note { display: grid; gap: 4px; padding: 8px 10px; border-inline-start: 2px solid #b9cdbc; font-size: .83rem; }
+.learning-result-note > * { margin: 0; overflow-wrap: anywhere; }
+.learning-result-note button { justify-self: start; }
+.learning-result-action { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; font-size: .8rem; }

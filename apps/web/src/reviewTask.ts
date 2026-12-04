@@ -5,9 +5,10 @@ export const reviewStatusLabels = { pending: '待复习', needs_practice: '还�
 // Keep the preset neutral: copying a difficulty statement here could create another learning memory.
 export const reviewQuestion = '请围绕当前阶段的复习要点，问我一道理解检查题，先不要公布答案，等我回答。'
 
-export function draftWithReviewQuestion(draft: string): string | undefined {
-  if (draft.endsWith(reviewQuestion)) return draft
-  const value = draft ? `${draft}\n${reviewQuestion}` : reviewQuestion
+export function draftWithReviewQuestion(draft: string, linked = false): string | undefined {
+  const question = linked ? '请围绕引用反馈中还需要练习的地方出一道题，等我回答后再给反馈。' : reviewQuestion
+  if (draft.endsWith(question)) return draft
+  const value = draft ? `${draft}\n${question}` : question
   return value.length <= 8000 ? value : undefined
 }
 

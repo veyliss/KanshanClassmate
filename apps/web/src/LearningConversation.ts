@@ -19,7 +19,9 @@ export type SendOptions = {
   isBranch?: boolean
   replyToID?: string
   conclusionID?: string
+  conclusionStatus?: Message['conclusion_status']
   excerptID?: string
+  evidenceForID?: string
 }
 
 const companionStates = new Set<CompanionState>(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
@@ -81,7 +83,7 @@ export class LearningConversation {
   }
 
   send(content: string, stepID: string, onRestCommitted: () => void, options: SendOptions = {}) {
-    const { retry, replyToID, isBranch, conclusionID, excerptID } = options
+    const { retry, replyToID, isBranch, conclusionID, excerptID, evidenceForID } = options
     const text = content.trim()
     if (!text || this.disposed || this.reply || this.snapshot.loading) return
     const requestID = retry?.request_id ?? options.requestID ?? crypto.randomUUID()
@@ -89,6 +91,7 @@ export class LearningConversation {
       content: retry?.content ?? text, step_id: retry ? retry.step_id : stepID, reply_to_id: retry ? retry.reply_to_id : replyToID,
       conclusion_id: retry ? retry.conclusion_id : conclusionID,
       excerpt_id: retry ? retry.excerpt_id : excerptID,
+      evidence_for_id: retry ? retry.evidence_for_id : evidenceForID,
     }
     const controller = new AbortController()
     this.reply = controller
@@ -96,9 +99,10 @@ export class LearningConversation {
     const user: Message = {
       ...input, id: `${requestID}-user`, request_id: requestID, role: 'user', status: 'completed', sources: [], created_at: new Date().toISOString(),
       is_branch: retry?.is_branch ?? isBranch,
+      conclusion_status: retry?.conclusion_status ?? options.conclusionStatus,
     }
     const assistant: Message = { ...user, id: `${requestID}-assistant`, role: 'assistant', content: '', status: 'streaming',
-      reply_to_id: undefined, conclusion_id: undefined, excerpt_id: undefined }
+      reply_to_id: undefined, conclusion_id: undefined, conclusion_status: undefined, excerpt_id: undefined, evidence_for_id: undefined }
     const messages = this.snapshot.messages.some(item => item.request_id === requestID)
       ? this.snapshot.messages.map(item => item.request_id === requestID && item.role === 'assistant' ? { ...assistant, id: item.id, created_at: item.created_at } : item)
       : [...this.snapshot.messages, user, assistant]

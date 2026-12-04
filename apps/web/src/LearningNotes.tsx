@@ -4,6 +4,7 @@ import { Icon } from './Icon'
 import { Markdown } from './Markdown'
 import { Sources } from './Sources'
 import { studyStorageKey } from './recentLessons'
+import { LearningResultNote, resultLabels } from './LearningResults'
 import { useLearningNote } from './useLearningNote'
 import './learning-notes.css'
 
@@ -126,7 +127,7 @@ function SelectExcerpt({ selection, busy, error, onCancel, onConfirm }: {
 }
 
 export function LearningNotes({ userID, goalID, nodeID, title, branch, request, focusExcerptID, onEdit, onDismiss, onUnauthorized, onOrigin, onOpenNote,
-  onConclusionsChanged, onContinueConclusion, onExcerptQuestion }: {
+  onConclusionsChanged, onContinueConclusion, onExcerptQuestion, onResultOrigin }: {
   userID: string
   goalID: string
   nodeID: string
@@ -142,6 +143,7 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
   onConclusionsChanged: () => void
   onContinueConclusion?: (item: StageConclusion) => void
   onExcerptQuestion: (item: NoteExcerpt) => boolean
+  onResultOrigin: (id: string) => void
 }) {
   const path = `/goals/${encodeURIComponent(goalID)}/steps/${encodeURIComponent(nodeID)}/note`
   const [sending, setSending] = useState(false)
@@ -455,7 +457,7 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
             {visibleEntries.length > 0 && <ol>{visibleEntries.map(item => <li key={item.id} tabIndex={-1} data-excerpt-id={item.id}
               data-conclusion-status={item.conclusion?.status}>
               <div className="learning-note-entry-meta">
-                {item.conclusion && <span className="learning-note-entry-status">{item.conclusion.status === 'resolved' ? '已解决' : '待验证'}</span>}
+                {item.conclusion && <span className="learning-note-entry-status">{item.result ? resultLabels[item.result.status] : item.conclusion.status === 'resolved' ? '已解决' : '待验证'}</span>}
                 <p className="learning-note-origin">{item.origin.title}</p>
               </div>
               {item.conclusion ? <p className="learning-note-conclusion-text">{item.text}</p> : <Markdown content={item.text} allowImages={false} />}
@@ -469,6 +471,11 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
                   }}><Icon name="arrowRight" size={14} />从这里继续</button>
               </div>}
               {!item.conclusion && <MissingCitations content={item.text} kept={item.citations.map(value => value.number)} />}
+              {item.result && <LearningResultNote result={item.result} kind={item.conclusion ? 'conclusion' : 'quiz'} onOrigin={id => {
+                if (sending) return
+                dismiss()
+                onResultOrigin(id)
+              }} />}
               <div className="learning-note-entry-footer">
                 {!item.conclusion && <button type="button" className="learning-note-entry-action" disabled={sending} onClick={() => askAboutExcerpt(item)}>
                   <Icon name="pencil" size={14} />用这段自测

@@ -4,6 +4,7 @@ import { Icon } from './Icon'
 import { Sources } from './Sources'
 import { studyStorageKey } from './recentLessons'
 import { readStudyDraft, saveStudyDraft } from './studyDrafts'
+import { resultLabels } from './LearningResults'
 import './stage-conclusions.css'
 
 type Unauthorized = (error: unknown) => Promise<void>
@@ -24,7 +25,7 @@ async function readStageConclusion(path: string, selectedID: string | null, sign
   return conclusions.find(item => item.id === selectedID) ?? conclusions.at(-1) ?? null
 }
 
-export function StageConclusionSummary({ goalID, stepID, selectedID, revision, disabled, onUnauthorized, onContinue, onOrigin }: {
+export function StageConclusionSummary({ goalID, stepID, selectedID, revision, disabled, onUnauthorized, onContinue, onOrigin, onResultOrigin }: {
   goalID: string
   stepID: string
   selectedID: string | null
@@ -33,6 +34,7 @@ export function StageConclusionSummary({ goalID, stepID, selectedID, revision, d
   onUnauthorized: Unauthorized
   onContinue: (item: StageConclusion) => void
   onOrigin: (item: StageConclusion) => void
+  onResultOrigin: (id: string) => void
 }) {
   const [item, setItem] = useState<StageConclusion | null>(null)
   const [loadingError, setLoadingError] = useState('')
@@ -57,9 +59,10 @@ export function StageConclusionSummary({ goalID, stepID, selectedID, revision, d
     <span>{loadingError}</span><button type="button" className="learning-note-link" onClick={() => setRetry(value => value + 1)}>重新读取结论</button>
   </div>
   if (!item) return null
+  const result = item.result
   return <section className="stage-conclusion" aria-label="阶段结论">
     <header className="stage-conclusion-heading"><h2>阶段结论</h2>
-      <span data-status={item.conclusion.status}>{statusLabels[item.conclusion.status]}</span>
+      <span data-status={item.conclusion.status}>{result ? resultLabels[result.status] : statusLabels[item.conclusion.status]}</span>
     </header>
     <p className="stage-conclusion-text">{item.text}</p>
     <p className="stage-conclusion-next"><strong>下一步</strong> {item.conclusion.next_step}</p>
@@ -68,6 +71,7 @@ export function StageConclusionSummary({ goalID, stepID, selectedID, revision, d
         <Icon name="arrowRight" size={14} />从这里继续
       </button>
       <button type="button" className="learning-note-link" onClick={() => onOrigin(item)}>{item.origin.message_id ? '回看原提问' : '回看分支'}</button>
+      {result && <button type="button" className="learning-note-link" disabled={disabled} onClick={() => onResultOrigin(result.feedback_id)}>回看结果对话</button>}
       <Sources sources={item.citations.map(citation => citation.source)} numbers={item.citations.map(citation => citation.number)} />
     </div>
   </section>

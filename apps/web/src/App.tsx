@@ -836,8 +836,8 @@ export function App() {
                 goal={lessonGoal} step={step} branch={branch} focusMessageID={focusMessageID}
                 onOpenBranch={id => openLesson(lessonGoal.id, step.id, undefined, historicalPath, id)}
                 onOpenAncestor={openBranchAncestor} onBranchCreated={openCreatedBranch} onOpenNoteOrigin={openNoteOrigin}
-                selectedConclusionID={selectedConclusionID} onConclusionSaved={id => {
-                  openBranchAncestor(step.id)
+                selectedConclusionID={selectedConclusionID} onSelectConclusion={id => {
+                  if (branch) openBranchAncestor(step.id)
                   setSelectedConclusionID(id)
                 }}
                 noteLocation={noteLocation} onOpenNote={openNote} onNoteLocationHandled={() => setNoteLocation(undefined)}
