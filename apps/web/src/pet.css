@@ -239,6 +239,20 @@ html.pet-window, .pet-window body, .pet-window #root {
 .pet-feature h2 { font-size: 16px; line-height: 1.4; }
 .pet-feature p { font-size: 12px; overflow-wrap: anywhere; }
 .pet-feature-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.pet-walk-settings input { margin: 0; accent-color: var(--accent); }
+.pet-walk-switch {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  min-height: 40px; padding: 8px 11px; border-radius: 9px; background: #eaf2e7; font-size: 13px;
+}
+.pet-walk-frequency { margin: 0; padding: 0; min-width: 0; border: 0; }
+.pet-walk-frequency legend { margin: 0 0 6px; padding: 0; font-size: 12px; }
+.pet-walk-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.pet-walk-options label {
+  display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 5px;
+  min-height: 32px; padding: 4px 6px; border: 1px solid #c8d5c5; border-radius: 7px;
+  background: #f7f9f3; font-size: 12px;
+}
+.pet-walk-options label:has(input:checked) { border-color: #9ab6a4; color: var(--accent); background: #eef3ea; }
 .pet-feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .desk-pet .pet-feature-actions button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 5px 8px;

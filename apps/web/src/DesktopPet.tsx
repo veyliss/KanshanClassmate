@@ -11,6 +11,9 @@ import { PetFocus, clockText, useCountdown, usePetFocus } from './PetFocus'
 import { PetQuickReview, type PetReviewRound } from './PetQuickReview'
 import { PetSearch, usePetSearch } from './PetSearch'
 import { PetStudyTools } from './PetStudyTools'
+import {
+  autoWalkFrequencies, idleDelayMin, idleDelayMax, PetWalkSettings, readAutoWalkPreferences, saveAutoWalkPreferences, type AutoWalkPreferences,
+} from './PetWalkSettings'
 import { paintWalkPose, PetWalkSprite, type WalkPose } from './PetWalkSprite'
 import { isOutfitUnlocked, PetWardrobe, readPetOutfit, savePetOutfit, type PetOutfit } from './PetWardrobe'
 import { companionDisplayState, useCompanion } from './useCompanion'
@@ -30,7 +33,7 @@ type PetLayout = {
 }
 type PanelHost = { popup: Window; body: HTMLElement; stylesReady: Promise<void[]> }
 type PetGesture = GesturePlayback & { automatic: boolean }
-type PanelView = 'study' | 'play' | 'search' | 'focus' | 'wardrobe' | 'review' | 'breathing'
+type PanelView = 'study' | 'play' | 'search' | 'focus' | 'wardrobe' | 'review' | 'breathing' | 'walk-settings'
 type WalkPhase = 'stopped' | 'walking' | 'looking' | 'returning'
 
 const interactions = ['wave', 'peek', 'hop', 'nod'] as const
@@ -47,10 +50,7 @@ const idleCaptions = [
   '今天最想弄明白什么？',
   '先从一个小问题开始吧。',
 ]
-const idleDelayMin = 30_000
-const idleDelayMax = 60_000
 const idleCaptionDelay = 24_000
-const idleGesturesBeforeWalk = interactions.length
 const checkInCaptionDuration = 6_000
 
 declare global {
@@ -102,6 +102,8 @@ export function DesktopPet() {
   const [layout, setLayout] = useState<PetLayout | null>(null)
   const [panelHost, setPanelHost] = useState<PanelHost | null>(null)
   const [panelView, setPanelView] = useState<PanelView>('study')
+  const [walkPreferences, setWalkPreferences] = useState(readAutoWalkPreferences)
+  const [walkSaveFailed, setWalkSaveFailed] = useState(false)
   const [walkPhase, setWalkPhase] = useState<WalkPhase>('stopped')
   const walking = walkPhase !== 'stopped'
   const [state, setState] = useState<CompanionState>('idle')
@@ -190,15 +192,18 @@ export function DesktopPet() {
 
   const playIdleInteraction = useEffectEvent(() => {
     if (!idleMotionReady || document.hidden) return
+    const gesturesBeforeWalk = autoWalkFrequencies[walkPreferences.frequency].gestures
     const canWalk = companion.settingsCurrent && !receipt && search.result?.status !== 'loading' &&
       reviewRemaining === 0 && !toggleButton.current?.matches(':hover')
-    if (idleGestureCount.current >= idleGesturesBeforeWalk && canWalk && desktop?.startPetWalk) {
-      idleGestureCount.current = 0
-      automaticWalk.current = true
-      desktop.startPetWalk(true)
-      return
+    if (walkPreferences.enabled && desktop?.startPetWalk) {
+      if (idleGestureCount.current >= gesturesBeforeWalk && canWalk) {
+        idleGestureCount.current = 0
+        automaticWalk.current = true
+        desktop.startPetWalk(true)
+        return
+      }
+      idleGestureCount.current = Math.min(idleGestureCount.current + 1, gesturesBeforeWalk)
     }
-    idleGestureCount.current = Math.min(idleGestureCount.current + 1, idleGesturesBeforeWalk)
     playInteraction(true)
   })
 
@@ -228,11 +233,11 @@ export function DesktopPet() {
   }, [focus.phase, canAutoplay, playGesture])
 
   useEffect(() => {
-    const quietedWalk = automaticWalk.current && settings?.do_not_disturb === true
-    if (walking && (displayState === 'sleepy' || displayState === 'thinking' || reducedMotion || quietedWalk)) {
+    const pauseAutomaticWalk = automaticWalk.current && (!walkPreferences.enabled || settings?.do_not_disturb === true)
+    if (walking && (displayState === 'sleepy' || displayState === 'thinking' || reducedMotion || pauseAutomaticWalk)) {
       desktop?.returnFromWalk?.(displayState === 'sleepy' || reducedMotion)
     }
-  }, [desktop, displayState, reducedMotion, settings?.do_not_disturb, walking])
+  }, [desktop, displayState, reducedMotion, settings?.do_not_disturb, walkPreferences.enabled, walking])
 
   useEffect(() => {
     if (!hasWalkFrames && walkPhase === 'looking') playGesture('peek')
@@ -524,6 +529,16 @@ export function DesktopPet() {
     desktop?.startPetWalk?.()
   }
 
+  function persistWalkPreferences(preferences: AutoWalkPreferences) {
+    setWalkSaveFailed(!saveAutoWalkPreferences(preferences))
+  }
+
+  function changeWalkPreferences(preferences: AutoWalkPreferences) {
+    idleGestureCount.current = 0
+    setWalkPreferences(preferences)
+    persistWalkPreferences(preferences)
+  }
+
   function equipOutfit(outfit: PetOutfit) {
     if (!wardrobe || wardrobe.session !== getSessionRevision() || !isOutfitUnlocked(outfit, home?.total_xp ?? null)) return
     savePetOutfit(wardrobe.userID, outfit)
@@ -706,6 +721,10 @@ export function DesktopPet() {
                   title={reducedMotion ? '系统已开启减少动态效果' : undefined}><Icon name="footprints" size={16} />出去走走</button>}
               </div>
               <div className="pet-play-tools">
+                {desktop?.startPetWalk && <button type="button" onClick={() => setPanelView('walk-settings')}>
+                  <Icon name="sliders" size={15} /><span>自动散步</span>
+                  <small>{walkSaveFailed ? '未保存' : walkPreferences.enabled ? autoWalkFrequencies[walkPreferences.frequency].label : '已关闭'}</small><Icon name="chevronRight" size={14} />
+                </button>}
                 <button type="button" onClick={() => setPanelView('breathing')}>
                   <Icon name="cup" size={15} /><span>一起缓缓</span><small>{breathingActive ? clockText(breathing.remaining) : '30 秒'}</small><Icon name="chevronRight" size={14} />
                 </button>
@@ -721,6 +740,9 @@ export function DesktopPet() {
               </div>
             </div> : panelView === 'search' ? (
               <PetSearch search={search} onLearn={desktop?.openLearning ? openLearning : undefined} />
+            ) : panelView === 'walk-settings' ? (
+              <PetWalkSettings preferences={walkPreferences} onChange={changeWalkPreferences}
+                saveFailed={walkSaveFailed} onRetrySave={() => persistWalkPreferences(walkPreferences)} />
             ) : panelView === 'focus' ? (
               <PetFocus focus={focus} resting={displayState === 'sleepy'} canStart={resting === false && !walking && !highFiving && !breathingActive}
                 startBlockedNote={breathingActive ? '结束放松后，可以开始专注。' : undefined} />
