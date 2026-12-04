@@ -55,6 +55,9 @@ var teachingSourceStatusSchema string
 //go:embed 015_conclusion_context.sql
 var conclusionContextSchema string
 
+//go:embed 016_excerpt_context.sql
+var excerptContextSchema string
+
 // Apply installs the schema and its version together in one transaction.
 func Apply(ctx context.Context, db *sql.DB) (err error) {
 	conn, err := db.Conn(ctx)
@@ -66,7 +69,7 @@ func Apply(ctx context.Context, db *sql.DB) (err error) {
 		initialSchema, memoryContextSchema, messageStepSchema, knowledgeCardsSchema, reviewTasksSchema,
 		companionSettingsSchema, learningPathVersionsSchema, messageReplyReferenceSchema, sourceKnowledgeBaseSchema,
 		dynamicPathPositionsSchema, learningBranchesSchema, pathMilestonesSchema, learningNotesSchema,
-		teachingSourceStatusSchema, conclusionContextSchema,
+		teachingSourceStatusSchema, conclusionContextSchema, excerptContextSchema,
 	}
 	var version int
 	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {

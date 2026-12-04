@@ -411,7 +411,8 @@ paths:
         每轮可指定当前会话目标下的阶段或分支 ID。首次省略时使用当时首个未完成的主线阶段。
         分支上下文使用当前分支的对话和相关上级背景。引用的历史回复必须属于当前分支，主线可引用本目标其他主线阶段的回复。
         主线阶段可指定该阶段已确认的 conclusion_id，使用结论及保存时的来源接续教学。它与 reply_to_id 互斥。
-        同键重试复用原阶段和消息 ID，以新答案覆盖失败草稿。已使用的键若改传其他阶段或内容则返回 409。
+        笔记自测使用当前阶段或分支的 excerpt_id，content 只传自测要求。服务器保存摘录及出处供本轮和重试使用。excerpt_id 与 reply_to_id、conclusion_id 互斥。
+        同键重试复用原阶段和消息 ID，以新答案覆盖失败草稿。已使用的键若改传其他阶段、内容或绑定的材料则返回 409。
         delta 表示文本增量，客户端以 done.message 替换草稿。服务端在完成持久化后发送 done。
         知识讲解可通过 sources 返回真实知乎结果。用户表达疲惫时可直接发出 sleepy 状态并回应。
         成功完成的 sleepy 回答会同时保存 resting=true，后续在线问候暂停。通过 PATCH /companion/settings 将 resting 设为 false 恢复。
@@ -430,6 +431,7 @@ paths:
                 step_id: {$ref: '#/components/schemas/Id'}
                 reply_to_id: {$ref: '#/components/schemas/Id'}
                 conclusion_id: {$ref: '#/components/schemas/Id'}
+                excerpt_id: {$ref: '#/components/schemas/Id'}
       responses:
         '200':
           description: |
@@ -1164,6 +1166,7 @@ components:
         step_id: {$ref: '#/components/schemas/Id', description: 本轮教学使用的阶段或分支。旧消息或没有未完成阶段时可省略。}
         reply_to_id: {$ref: '#/components/schemas/Id'}
         conclusion_id: {$ref: '#/components/schemas/Id', description: 发起本轮教学的已确认阶段结论。}
+        excerpt_id: {$ref: '#/components/schemas/Id', description: 发起本轮自测的笔记摘录。}
         is_branch: {type: boolean, description: 本轮教学属于问题分支时为 true。}
         role: {type: string, enum: [user, assistant]}
         content: {type: string}
