@@ -55,6 +55,7 @@ type NoteExcerpt struct {
 	Origin     NoteOrigin                  `json:"origin"`
 	Citations  []NoteCitation              `json:"citations"`
 	Conclusion *provider.ConclusionDetails `json:"conclusion,omitempty"`
+	Result     *LearningResult             `json:"result,omitempty"`
 }
 
 type NoteSelection struct {
@@ -90,13 +91,20 @@ func readNoteEdit(ctx context.Context, tx *sql.Tx, nodeID string) (NoteEdit, err
 
 // Resolve a conclusion's original question separately from its source branch.
 // This also repairs the links of existing entries while preserving their deduplication keys.
-const noteExcerptWithOrigin = `SELECT e.id,CASE WHEN question.id IS NULL THEN e.snapshot ELSE
-	json_set(e.snapshot,'$.origin.message_id',question.id,'$.origin.message_node_id',question.step_id) END
+const noteExcerptWithOrigin = `SELECT e.id,json_patch(
+	CASE WHEN question.id IS NULL THEN e.snapshot ELSE
+		json_set(e.snapshot,'$.origin.message_id',question.id,'$.origin.message_node_id',question.step_id) END,
+	CASE WHEN r.summary IS NULL THEN '{}' WHEN r.conclusion_id IS NOT NULL AND r.status='resolved'
+		THEN json_object('result',json(r.summary),'conclusion',json_object('status','resolved'))
+		ELSE json_object('result',json(r.summary)) END)
 	FROM learning_note_excerpts e
 	LEFT JOIN learning_steps branch ON json_type(e.snapshot,'$.conclusion')='object'
 		AND branch.id=json_extract(e.snapshot,'$.origin.node_id') AND branch.goal_id=?
 	LEFT JOIN messages question ON question.id=branch.branch_source_id
-		AND question.step_id=branch.branch_parent_id AND question.role='user'`
+		AND question.step_id=branch.branch_parent_id AND question.role='user'
+	LEFT JOIN learning_result_details r ON r.target_id=COALESCE(
+		(SELECT quiz.target_id FROM learning_result_details quiz WHERE quiz.excerpt_id=e.id
+		ORDER BY quiz.question_sequence DESC LIMIT 1),e.id)`
 
 func ReadLearningNote(ctx context.Context, db *sql.DB, userID, goalID, nodeID string) (LearningNote, error) {
 	var note LearningNote

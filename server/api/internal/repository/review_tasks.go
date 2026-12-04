@@ -9,24 +9,26 @@ import (
 )
 
 type ReviewTask struct {
-	ID         string  `json:"id"`
-	GoalID     string  `json:"goal_id"`
-	GoalTitle  string  `json:"goal_title"`
-	StepID     string  `json:"step_id"`
-	StepTitle  string  `json:"step_title"`
-	Focus      string  `json:"focus"`
-	Status     string  `json:"status"`
-	Revision   int     `json:"revision"`
-	ReviewedAt *string `json:"reviewed_at"`
+	ID              string  `json:"id"`
+	GoalID          string  `json:"goal_id"`
+	GoalTitle       string  `json:"goal_title"`
+	StepID          string  `json:"step_id"`
+	StepTitle       string  `json:"step_title"`
+	Focus           string  `json:"focus"`
+	Status          string  `json:"status"`
+	Revision        int     `json:"revision"`
+	ReviewedAt      *string `json:"reviewed_at"`
+	ResultMessageID string  `json:"result_message_id,omitempty"`
 }
 
 var ErrReviewConflict = errors.New("review task has changed")
 
 const reviewTaskSelect = `SELECT m.id,g.id,g.input,s.id,s.title,m.content,r.status,r.revision,
-	strftime('%Y-%m-%dT%H:%M:%SZ',r.reviewed_at)
+	strftime('%Y-%m-%dT%H:%M:%SZ',r.reviewed_at),COALESCE(result.feedback_id,'')
 	FROM review_tasks r JOIN memories m ON m.id=r.memory_id AND m.kind='learning'
 	JOIN learning_steps s ON s.id=r.step_id
 	JOIN learning_goals g ON g.id=s.goal_id AND g.user_id=m.user_id
+	LEFT JOIN learning_results result ON result.review_id=r.memory_id
 	WHERE m.user_id=?`
 
 type reviewTaskReader interface {
@@ -37,7 +39,7 @@ func scanReviewTask(row interface{ Scan(...any) error }) (ReviewTask, error) {
 	var task ReviewTask
 	var reviewedAt sql.NullString
 	err := row.Scan(&task.ID, &task.GoalID, &task.GoalTitle, &task.StepID, &task.StepTitle,
-		&task.Focus, &task.Status, &task.Revision, &reviewedAt)
+		&task.Focus, &task.Status, &task.Revision, &reviewedAt, &task.ResultMessageID)
 	if err != nil {
 		return task, err
 	}

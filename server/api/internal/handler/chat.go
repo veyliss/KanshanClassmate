@@ -32,6 +32,8 @@ func registerChat(routes *gin.RouterGroup, db *sql.DB, client *provider.Client) 
 	path := "/conversations/:conversation_id/messages"
 	routes.GET(path, api.history)
 	routes.POST(path, api.reply)
+	routes.GET(path+"/:message_id/learning-result", api.readLearningResult)
+	routes.PUT(path+"/:message_id/learning-result", api.saveLearningResult)
 }
 
 func chatError(c *gin.Context, err error) {
@@ -44,6 +46,10 @@ func chatError(c *gin.Context, err error) {
 		fail(c, 404, "conclusion_not_found", "找不到这条阶段结论，请重新打开笔记。")
 	case errors.Is(err, repository.ErrReplyExcerpt):
 		fail(c, 404, "excerpt_not_found", "找不到这段自测摘录，请重新打开笔记。")
+	case errors.Is(err, repository.ErrEvidenceTarget):
+		fail(c, 404, "evidence_target_missing", "找不到这次自测题或待验证结论。")
+	case errors.Is(err, repository.ErrLearningResultConflict):
+		fail(c, 409, "learning_result_conflict", "这条结果已更新，请核对后重新确认。")
 	case errors.Is(err, repository.ErrReplyConflict):
 		fail(c, 409, "idempotency_conflict", "该请求标识已经用于其他内容。")
 	case errors.Is(err, repository.ErrReplyBusy):
@@ -79,11 +85,12 @@ func sendEvent(c *gin.Context, name string, data any) error {
 
 func (api chatAPI) reply(c *gin.Context) {
 	var input struct {
-		Content      string  `json:"content"`
-		StepID       *string `json:"step_id"`
-		ReplyToID    string  `json:"reply_to_id"`
-		ConclusionID string  `json:"conclusion_id"`
-		ExcerptID    string  `json:"excerpt_id"`
+		Content       string  `json:"content"`
+		StepID        *string `json:"step_id"`
+		ReplyToID     string  `json:"reply_to_id"`
+		ConclusionID  string  `json:"conclusion_id"`
+		ExcerptID     string  `json:"excerpt_id"`
+		EvidenceForID string  `json:"evidence_for_id"`
 	}
 	key := c.GetHeader("Idempotency-Key")
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
@@ -115,9 +122,14 @@ func (api chatAPI) reply(c *gin.Context) {
 		fail(c, 400, "invalid_request", "笔记自测只接受一段摘录。")
 		return
 	}
+	evidenceForID := strings.TrimSpace(input.EvidenceForID)
+	if utf8.RuneCountInString(evidenceForID) > 128 || (evidenceForID != "" && (replyToID != "" || conclusionID != "" || excerptID != "")) {
+		fail(c, 400, "invalid_request", "请选择要提交结果的一条实验或自测题。")
+		return
+	}
 	ctx := c.Request.Context()
 	userID, conversationID := c.GetString("user_id"), c.Param("conversation_id")
-	related := repository.ReplyContext{ReplyToID: replyToID, ConclusionID: conclusionID, ExcerptID: excerptID}
+	related := repository.ReplyContext{ReplyToID: replyToID, ConclusionID: conclusionID, ExcerptID: excerptID, EvidenceForID: evidenceForID}
 	round, err := repository.StartReplyWithContext(ctx, api.db, userID, conversationID, key, input.Content, stepID, related)
 	if err != nil {
 		chatError(c, err)
@@ -186,7 +198,8 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 		return nil, err
 	}
 	quiz := lesson.Excerpt != nil
-	if !quiz && wantsRest(input) {
+	evidence := lesson.FeedbackMaterial != nil
+	if !quiz && !evidence && wantsRest(input) {
 		if err := setState("sleepy"); err != nil {
 			return nil, err
 		}
@@ -195,17 +208,17 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 	}
 
 	var memory *repository.ChatMemory
-	if !quiz {
+	if !quiz && !evidence {
 		memory = learningMemory(input, lesson.Stage)
 	}
-	encouraging := !quiz && trouble(input)
+	encouraging := !quiz && !evidence && trouble(input)
 	if encouraging {
 		if err = setState("encouraging"); err != nil {
 			return nil, err
 		}
 	}
 	intent := lessonSourceIntent(input)
-	search := !quiz && !intent.skip && (intent.explicit || (lesson.Conclusion == nil && !encouraging && memory == nil && needsSources(input, len(history) > 0)))
+	search := !quiz && !evidence && !intent.skip && (intent.explicit || (lesson.Conclusion == nil && !encouraging && memory == nil && needsSources(input, len(history) > 0)))
 	var sources []provider.Source
 	if search {
 		query := lessonSearchQuery(lesson, input)
@@ -221,6 +234,8 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 			reply.SourceStatus = "unavailable"
 			sources = nil
 		}
+	} else if evidence {
+		sources = lesson.FeedbackSources
 	} else if quiz {
 		for _, citation := range lesson.Excerpt.Citations {
 			sources = append(sources, citation.Source)
