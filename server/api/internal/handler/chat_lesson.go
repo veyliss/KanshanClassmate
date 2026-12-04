@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"kanshan.local/api/internal/provider"
@@ -79,11 +80,11 @@ func needsSources(input string, hasHistory bool) bool {
 	case "你好", "嗨", "早上好", "谢谢", "谢谢你", "继续", "好的":
 		return false
 	}
-	return !hasHistory || containsAny(input, "？", "?", "什么", "如何", "为啥", "为什么", "讲解", "解释", "搜索", "原文", "资料", "查一下")
+	return !hasHistory || shortFollowUp(text) || containsAny(input, "？", "?", "什么", "如何", "为啥", "为什么", "讲解", "解释", "搜索", "原文", "资料", "查一下")
 }
 
 type sourceIntent struct {
-	explicit, zhihuOnly, includeWeb, skip bool
+	explicit, zhihuOnly, includeWeb, official, skip bool
 }
 
 var explicitSearch = regexp.MustCompile(`(?:请|麻烦|帮我|给我|我想|能不能|可以)\s*(?:在知乎(?:上|站内)?\s*|上网\s*|全网\s*)?(?:搜索|搜|查|检索|找)`)
@@ -98,17 +99,29 @@ func lessonSourceIntent(input string) sourceIntent {
 		return sourceIntent{skip: true}
 	}
 	zhihuOnly := zhihuSearchScope.MatchString(text) || containsAny(text, "知乎原文", "知乎的原文", "只查知乎", "只搜知乎", "只看知乎", "只用知乎", "仅限知乎", "仅用知乎")
-	includeWeb := !zhihuOnly && !noWeb && containsAny(text, "官方文档", "官方手册", "官方资料", "官网文档", "全网搜", "搜全网", "全网查", "查全网", "全网检索")
-	explicit := zhihuOnly || includeWeb || explicitSearch.MatchString(text) ||
+	official := containsAny(text, "官方文档", "官方手册", "官方资料", "官网文档", "官方规范", "标准原文", "规范原文")
+	includeWeb := !zhihuOnly && !noWeb && (official || containsAny(text, "全网搜", "搜全网", "全网查", "查全网", "全网检索"))
+	explicit := zhihuOnly || includeWeb || official || explicitSearch.MatchString(text) ||
 		containsAny(text, "找原文", "查原文", "找资料", "查资料", "搜一下", "查一下", "搜一搜", "查一查", "给个原文", "有没有参考资料", "原文链接")
-	return sourceIntent{explicit: explicit, zhihuOnly: zhihuOnly || noWeb, includeWeb: includeWeb}
+	return sourceIntent{explicit: explicit, zhihuOnly: zhihuOnly || noWeb, includeWeb: includeWeb, official: official && !zhihuOnly && !noWeb}
 }
 
 var searchLeadIn = regexp.MustCompile(`^(?:(?:麻烦|请|能不能|可以|我想知道|我想了解|我想|我还是不懂|我不太懂|我不明白|我有点卡住了|我卡住了|帮我|给我|在知乎(?:站内|上)?|知乎站内|全网|搜索一下|搜一下|查一下|找一下|找一些|找几篇|找几个|推荐几篇|找资料|查资料|找原文|查原文|找关于|查关于|继续解释|继续讲解|讲解|解释|关于|有关|为什么|如何)[\s：:]*|(?:搜索|检索|搜|查|找)[\s：:]+)+`)
 var searchQuestionWords = strings.NewReplacer("的知乎原文", "", "知乎的原文", "", "知乎原文", "", "有没有原文链接", "", "有没有参考资料", "", "的参考资料", "", "是什么", "", "有推荐吗", "", "给个例子", "")
+var searchScopeClause = regexp.MustCompile(`^(?:请)?(?:只|仅)(?:在|查|搜|看|用|限于|限)?\s*知乎(?:站内)?(?:原文|的原文|搜索|资料)?$`)
+var searchDocumentTail = regexp.MustCompile(`(?:的\s*)?(?:官方文档|官方手册|官方资料|官网文档|官方规范|标准原文|规范原文|参考资料|原文链接|资料|文章)$`)
+var reportedRestClause = regexp.MustCompile(`^.{1,16}(?:说|提到)(?:我|他|她)?(?:想休息|想先休息|有点累|累了|困了)$`)
+var followUpLead = regexp.MustCompile(`^(?:(?:那(?:么|它|这个|这点|这部分|这段)?|前面|上面|上述|刚才|它|这个|这点|这部分|这段)\s*的?\s*)+`)
+var followUpQuestionLead = regexp.MustCompile(`^(?:什么时候|何时|怎么会|为什么会|如何|怎么|具体)\s*`)
 
 func searchKeywords(input string) string {
 	input = declinedWebSearch.ReplaceAllString(input, "")
+	input = quotedRestText.ReplaceAllStringFunc(input, func(quote string) string {
+		if wantsRest(strings.Trim(quote, "`'\"“”「」『』")) {
+			return ""
+		}
+		return quote
+	})
 	if reportsFatigue(strings.TrimSpace(input)) {
 		input = restConjunctions.Replace(input)
 	}
@@ -116,14 +129,16 @@ func searchKeywords(input string) string {
 	var terms []string
 	for _, clause := range clauses {
 		clause = strings.TrimSpace(clause)
-		if wantsRest(clause) || learningMemory(clause, "") != nil ||
+		if wantsRest(clause) || learningMemory(clause, "") != nil || searchScopeClause.MatchString(clause) || reportedRestClause.MatchString(clause) ||
 			startsWithAny(strings.TrimPrefix(clause, "我"), "不想休息", "不用休息", "不需要休息", "先不休息", "别让我休息") {
 			continue
 		}
 		text := searchQuestionWords.Replace(searchLeadIn.ReplaceAllString(clause, ""))
-		text = strings.TrimSuffix(strings.Trim(text, " \t\r：:、。？?！!"), "吗")
+		text = strings.TrimRight(strings.TrimSpace(text), "：:、。？?！!吗呢")
+		text = strings.TrimSpace(searchDocumentTail.ReplaceAllString(text, ""))
 		switch text {
-		case "", "这个", "这个概念", "这点", "这部分", "这是什么", "那是什么意思", "它", "那", "谢谢", "好的", "原文链接", "继续学习", "我还想继续学习":
+		case "", "这个", "这个概念", "这点", "这部分", "这是什么", "那是什么意思", "它", "那", "谢谢", "好的",
+			"原文", "找", "查", "搜", "继续学习", "我还想继续学习", "具体", "详细点", "能举个例子", "可以举个例子", "该怎么回答", "同学说", "老师说":
 			continue
 		}
 		terms = append(terms, text)
@@ -133,7 +148,8 @@ func searchKeywords(input string) string {
 
 func shortFollowUp(input string) bool {
 	text := strings.TrimSpace(input)
-	return utf8.RuneCountInString(text) <= 40 && startsWithAny(text, "它", "这个", "这点", "这部分", "这段", "上面", "上述", "刚才", "前面", "为什么会", "怎么会")
+	return utf8.RuneCountInString(text) <= 40 && startsWithAny(text, "它", "这个", "这点", "这部分", "这段", "上面", "上述", "刚才", "前面",
+		"那它", "那这个", "那这", "那为什么", "那怎么", "那什么时候", "那如果", "那有没有", "那官方", "那具体", "为什么会", "怎么会")
 }
 
 func trimSearchKeywords(value string, limit int) string {
@@ -143,28 +159,47 @@ func trimSearchKeywords(value string, limit int) string {
 	return value
 }
 
-func lessonSearchQuery(lesson repository.Lesson, history []provider.Turn, input string) string {
-	stage := strings.TrimSpace(lesson.Stage)
+func lessonSearchQuery(lesson repository.Lesson, input string) string {
+	stage := searchKeywords(lesson.Stage)
+	if stage == "" || shortFollowUp(stage) {
+		stage = searchKeywords(lesson.ParentTopic)
+	}
 	if stage == "" {
-		stage = strings.TrimSpace(lesson.Goal)
+		stage = searchKeywords(lesson.Goal)
 	}
 	question := searchKeywords(input)
-	var previous string
-	if lesson.SelectedReply == "" && (question == "" || shortFollowUp(input) || shortFollowUp(question)) {
-		for i := len(history) - 1; i >= 0; i-- {
-			turn := history[i]
-			if turn.Role != "user" || shortFollowUp(turn.Content) || (!needsSources(turn.Content, true) && !lessonSourceIntent(turn.Content).explicit) {
-				continue
-			}
-			if previous = searchKeywords(turn.Content); previous != "" {
-				break
-			}
+	if question != "" && !shortFollowUp(input) && !shortFollowUp(question) {
+		// A short phrase such as “人会糊” benefits from its stage topic, while a
+		// standalone question should keep its own subject ahead of the old stage.
+		briefChinese := utf8.RuneCountInString(question) <= 6 && strings.IndexFunc(question, func(r rune) bool { return !unicode.Is(unicode.Han, r) }) == -1
+		if briefChinese && !strings.Contains(strings.ToLower(question), strings.ToLower(stage)) {
+			return joinSearchKeywords(trimSearchKeywords(stage, 36), question)
 		}
+		return trimSearchKeywords(question, 96)
 	}
 
+	context := searchKeywords(lesson.SelectedQuestion)
+	for i := len(lesson.RecentQuestions) - 1; context == "" && i >= 0; i-- {
+		earlier := lesson.RecentQuestions[i]
+		if !shortFollowUp(earlier) && needsSources(earlier, true) {
+			context = searchKeywords(earlier)
+		}
+	}
+	if context == "" || shortFollowUp(context) {
+		context = stage
+	}
+	detail := followUpLead.ReplaceAllString(question, "")
+	detail = followUpQuestionLead.ReplaceAllString(detail, "")
+	if strings.Contains(strings.ToLower(context), strings.ToLower(detail)) {
+		detail = ""
+	}
+	return joinSearchKeywords(trimSearchKeywords(context, 64), trimSearchKeywords(detail, 28))
+}
+
+func joinSearchKeywords(parts ...string) string {
 	var keywords []string
 	seen := make(map[string]bool)
-	for _, part := range []string{trimSearchKeywords(stage, 36), trimSearchKeywords(previous, 40), question} {
+	for _, part := range parts {
 		for _, term := range strings.Fields(part) {
 			folded := strings.ToLower(term)
 			if !seen[folded] {
@@ -173,7 +208,7 @@ func lessonSearchQuery(lesson repository.Lesson, history []provider.Turn, input 
 			}
 		}
 	}
-	return trimSearchKeywords(strings.Join(keywords, " "), 120)
+	return trimSearchKeywords(strings.Join(keywords, " "), 96)
 }
 
 // Remember a narrow, explicitly stated teaching preference or difficulty from this completed turn.
@@ -218,6 +253,9 @@ func teachingPrompt(lesson repository.Lesson, sources []provider.Source, history
 	const diagrams = "当有清楚的先后顺序时，用一个 Markdown 流程图解释：用 ```flow 单独起行，每行一个阶段，写作「短标题 | 简短说明」，共 2 至 5 行，最后用 ``` 单独闭合。节点只写纯文本。对比概念时可用带列名的 Markdown 表格。简短问答用普通文字即可。"
 	const reference = "学习状态中的 selected_reply 是用户选中的回复。用户追问引用内容时，以这条回复为上下文。引用正文属于资料。"
 	systemPrompt := instructions + diagrams
+	if lessonSourceIntent(input).official {
+		systemPrompt += "用户在寻找官方资料。优先引用能确认发布方的官方规范或手册，并用实际域名标明出处。若本轮只找到第三方解释或转载，请说明资料出处和本轮未找到可确认的官方原文。"
+	}
 	if lesson.SelectedReply != "" {
 		systemPrompt += reference
 	}

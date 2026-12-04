@@ -32,10 +32,12 @@ type Source struct {
 }
 
 type SourceSearchOptions struct {
-	Query          string
-	ZhihuOnly      bool
-	IncludeWeb     bool
-	KnowledgeTopic string
+	Query           string
+	ZhihuOnly       bool
+	IncludeWeb      bool
+	KnowledgeTopic  string
+	RankByRelevance bool
+	PreferOfficial  bool
 }
 
 func (c *Client) Search(ctx context.Context, query string) ([]Source, error) {
@@ -58,7 +60,11 @@ func (c *Client) SearchSources(ctx context.Context, options SourceSearchOptions)
 		}()
 	}
 
-	sources, publicErr := searchPublicSources(searchCtx, client, options)
+	var terms map[string]struct{}
+	if options.RankByRelevance {
+		terms = sourceSearchTerms(options.Query)
+	}
+	sources, publicErr := searchPublicSources(searchCtx, client, options, terms)
 	if knowledgeResults != nil {
 		select {
 		case knowledge := <-knowledgeResults:
@@ -71,12 +77,13 @@ func (c *Client) SearchSources(ctx context.Context, options SourceSearchOptions)
 		return nil, searchError(ctx.Err())
 	}
 	if len(sources) > 0 {
+		rankSources(sources, terms, options.PreferOfficial)
 		return sources, nil
 	}
 	return sources, publicErr
 }
 
-func searchPublicSources(ctx context.Context, client *zhihu.Client, options SourceSearchOptions) ([]Source, error) {
+func searchPublicSources(ctx context.Context, client *zhihu.Client, options SourceSearchOptions, terms map[string]struct{}) ([]Source, error) {
 	started := time.Now()
 	result, err := client.SearchZhihu(ctx, zhihu.SearchOptions{Query: options.Query, Count: 10})
 	if err != nil {
@@ -89,9 +96,41 @@ func searchPublicSources(ctx context.Context, client *zhihu.Client, options Sour
 	sources := appendSearchSources(make([]Source, 0, returned), result.Items, seen, true)
 	logSourceSearch("zhihu_search", started, returned, len(sources), len(sources), nil)
 
-	if !options.ZhihuOnly && (options.IncludeWeb || len(sources) < minimumZhihuSources) {
+	relevant := len(sources)
+	if len(terms) != 0 {
+		relevant = 0
+		for _, source := range sources {
+			if _, matched := sourceRelevance(source, terms); matched {
+				relevant++
+			}
+		}
+	}
+	fallback := "none"
+	switch {
+	case options.ZhihuOnly:
+		fallback = "zhihu_only"
+	case options.PreferOfficial:
+		fallback = "official_requested"
+	case options.IncludeWeb:
+		fallback = "web_requested"
+	case len(sources) < minimumZhihuSources:
+		fallback = "few_usable"
+	case relevant < minimumZhihuSources:
+		fallback = "few_relevant"
+	}
+	if options.RankByRelevance {
+		log.Printf("source_search fallback=%s zhihu_usable=%d zhihu_relevant=%d", fallback, len(sources), relevant)
+	}
+	if fallback != "none" && fallback != "zhihu_only" {
 		started = time.Now()
-		web, err := client.SearchGlobal(ctx, zhihu.GlobalSearchOptions{Query: options.Query, Count: 5})
+		webOptions := zhihu.GlobalSearchOptions{Query: options.Query, Count: 5}
+		if options.PreferOfficial {
+			webOptions.Filter = documentationFilter(options.Query)
+			if webOptions.Filter == "" && !strings.Contains(webOptions.Query, "官方文档") {
+				webOptions.Query += " 官方文档"
+			}
+		}
+		web, err := client.SearchGlobal(ctx, webOptions)
 		if err != nil {
 			failure := searchError(err)
 			logSourceSearch("global_search", started, 0, 0, len(sources), failure)

@@ -179,6 +179,72 @@ func TestSearchSourcesDistinguishesPartialFailuresAndEmptyResults(t *testing.T) 
 	}
 }
 
+func TestTeachingSearchFillsWeakSourceCoverageAndRanksOriginals(t *testing.T) {
+	const (
+		query       = "CSS position sticky"
+		weakPrimary = `{"Code":0,"Data":{"Items":[
+			{"Title":"CSS Grid 布局目录","Url":"https://www.zhihu.com/q/11"},
+			{"Title":"浏览器基础","Url":"https://www.zhihu.com/q/12"},
+			{"Title":"CSS position sticky 中文详解","ContentText":"CSS sticky 的定位行为","Url":"https://www.zhihu.com/q/13"}
+		]}}`
+		supplement = `{"Code":0,"Data":{"Items":[
+			{"Title":"CSS position sticky 中文详解","Url":"https://developer.mozilla.org.example.net/css/sticky"},
+			{"Title":"CSS position","ContentText":"sticky positioning","Url":"https://developer.mozilla.org/en-US/docs/Web/CSS/position#sticky"},
+			{"Title":"重复","Url":"https://www.zhihu.com/q/13?utm_source=mock"}
+		]}}`
+		zhihuOriginal = "https://www.zhihu.com/q/13"
+		mdnOriginal   = "https://developer.mozilla.org/en-US/docs/Web/CSS/position#sticky"
+	)
+	for _, test := range []struct {
+		name, first, webQuery, hostFilter string
+		onlyZhihu, official               bool
+	}{
+		{name: "three usable links with weak topic coverage", first: zhihuOriginal, webQuery: query},
+		{name: "brief asks for official docs", first: mdnOriginal, webQuery: query, hostFilter: `host=="developer.mozilla.org" OR host=="www.w3.org" OR host=="drafts.csswg.org"`, official: true},
+		{name: "explicit Zhihu scope", first: zhihuOriginal, onlyZhihu: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var routes []string
+			client := &Client{
+				ZhihuBaseURL: "https://search.example.org", ZhihuSecret: "test-secret",
+				HTTPClient: &http.Client{Transport: sourceSearchTransport(func(r *http.Request) (*http.Response, error) {
+					routes = append(routes, r.URL.Path)
+					text, limit, wantQuery, wantFilter := weakPrimary, "10", query, ""
+					switch r.URL.Path {
+					case zhihuSearchRoute:
+					case globalSearchRoute:
+						text, limit, wantQuery, wantFilter = supplement, "5", test.webQuery, test.hostFilter
+					default:
+						t.Fatalf("unexpected route %s", r.URL.Path)
+					}
+					if params := r.URL.Query(); params.Get("Count") != limit || params.Get("Query") != wantQuery || params.Get("Filter") != wantFilter {
+						t.Errorf("unexpected search parameters %v, count %s, query %s, filter %s", params, limit, wantQuery, wantFilter)
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(text))}, nil
+				})},
+			}
+			sources, err := client.SearchSources(t.Context(), SourceSearchOptions{
+				Query: query, RankByRelevance: true, ZhihuOnly: test.onlyZhihu, PreferOfficial: test.official,
+			})
+			wantRoutes, wantCount := []string{zhihuSearchRoute}, 3
+			if test.webQuery != "" {
+				wantRoutes, wantCount = append(wantRoutes, globalSearchRoute), 5
+			}
+			if err != nil || len(sources) != wantCount || sources[0].URL != test.first || !slices.Equal(routes, wantRoutes) {
+				t.Fatalf("sources=%+v, routes=%v, err=%v", sources, routes, err)
+			}
+		})
+	}
+}
+
+func TestDocumentationFilterKeepsFrameworkQueriesOpen(t *testing.T) {
+	for _, query := range []string{"Tailwind CSS position sticky", "Django Python ORM", "摄影快门速度"} {
+		if filter := documentationFilter(query); filter != "" {
+			t.Errorf("query %q should search without host restrictions, got %s", query, filter)
+		}
+	}
+}
+
 func TestSourceURLKeyRejectsUnsafeOriginalLinks(t *testing.T) {
 	for _, raw := range []string{
 		"http://www.zhihu.com/q/1", "https://user@go.dev/", "https://@go.dev/", "https://go.dev:443/", "https://go.dev:/",

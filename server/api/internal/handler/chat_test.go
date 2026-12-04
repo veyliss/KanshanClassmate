@@ -137,27 +137,27 @@ func TestExplicitSourceRequestsUseFocusedQueries(t *testing.T) {
 		{
 			name:  "stuck and asks for Zhihu original",
 			input: "我卡住了，请帮我找关于 Go 无缓冲 Channel 发送阻塞的知乎原文。", state: "encouraging",
-			search: provider.SourceSearchOptions{Query: "Channel Go 无缓冲 发送阻塞", ZhihuOnly: true},
+			search: provider.SourceSearchOptions{Query: "Go 无缓冲 Channel 发送阻塞", ZhihuOnly: true},
 		},
 		{
 			name:  "preference and official docs",
 			input: "我喜欢先看图解，可以查一下 sync.Mutex 官方文档吗？", state: "curious",
-			search: provider.SourceSearchOptions{Query: "Channel sync.Mutex 官方文档", IncludeWeb: true},
+			search: provider.SourceSearchOptions{Query: "sync.Mutex", IncludeWeb: true, PreferOfficial: true},
 		},
 		{
 			name:  "requests search on Zhihu",
 			input: "帮我在知乎搜 Go 并发文章。", state: "curious",
-			search: provider.SourceSearchOptions{Query: "Channel Go 并发文章", ZhihuOnly: true},
+			search: provider.SourceSearchOptions{Query: "Go 并发", ZhihuOnly: true},
 		},
 		{
 			name:  "limits search by declining external sites",
 			input: "帮我在知乎搜 Go 并发文章，不要搜索其他网站。", state: "curious",
-			search: provider.SourceSearchOptions{Query: "Channel Go 并发文章", ZhihuOnly: true},
+			search: provider.SourceSearchOptions{Query: "Go 并发", ZhihuOnly: true},
 		},
 		{
 			name:  "tired but asks to search the web",
 			input: "我累了，但请帮我全网搜索 Go 并发资料。", state: "curious",
-			search: provider.SourceSearchOptions{Query: "Channel Go 并发资料", IncludeWeb: true},
+			search: provider.SourceSearchOptions{Query: "Go 并发", IncludeWeb: true},
 		},
 		{
 			name:  "explicitly declines search",
@@ -171,6 +171,7 @@ func TestExplicitSourceRequestsUseFocusedQueries(t *testing.T) {
 			wantSearch := tc.search.Query != ""
 			if wantSearch {
 				tc.search.KnowledgeTopic = "学 Go 并发 Channel"
+				tc.search.RankByRelevance = true
 			}
 			if !strings.Contains(stream, "event: done") || !strings.Contains(stream, `"companion_state":"`+tc.state+`"`) ||
 				strings.Contains(stream, "event: sources") != wantSearch || f.teacher.lastSearch != tc.search {
@@ -200,8 +201,30 @@ func TestSourceQueryUsesOnePriorQuestionForShortFollowUp(t *testing.T) {
 		}
 	}
 	query := f.teacher.lastSearch.Query
-	if query != "Channel 使用 context.WithCancel" {
+	if query != "使用 context.WithCancel" {
 		t.Fatalf("wrong follow-up search context: %q", query)
+	}
+}
+
+func TestSourceQueryInBranchUsesTheBranchQuestionAndLocalHistory(t *testing.T) {
+	f := newLessonFixture(t)
+	root := "s1"
+	branch, err := repository.CreateBranch(t.Context(), f.db, "owner", "goal", root, "python-branch", "Python 生成器的 close 和 finally 怎么配合？", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct{ key, node, question string }{
+		{"root", root, "Go Channel 如何避免重复关闭？"},
+		{"branch", branch.ID, "Python 生成器 close 和 finally 执行顺序？"},
+		{"followup", branch.ID, "那它什么时候执行"},
+	} {
+		reply := f.postInput(t, "owner", item.key, gin.H{"content": item.question, "step_id": item.node})
+		if !strings.Contains(reply.Body.String(), "event: done") {
+			t.Fatal(reply.Body.String())
+		}
+	}
+	if got := f.teacher.lastSearch.Query; got != "Python 生成器 close 和 finally 执行顺序" {
+		t.Fatalf("wrong branch search context: %q", got)
 	}
 }
 
@@ -216,7 +239,7 @@ func TestFollowUpUsesSelectedReplyOutsideRecentHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := repository.StartReply(ctx, f.db, "owner", "chat", "earlier", "第一个阶段的问题", "s1")
+	first, err := repository.StartReply(ctx, f.db, "owner", "chat", "earlier", "Go Channel 发送阻塞的条件是什么？", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +300,13 @@ func TestFollowUpUsesSelectedReplyOutsideRecentHistory(t *testing.T) {
 	retried, err := repository.ChatHistory(ctx, f.db, "owner", "chat")
 	if err != nil || len(retried) != len(messages) || retried[len(retried)-1].ID != failed.ID || retried[len(retried)-1].Status != "completed" {
 		t.Fatalf("retry changed the turn: %+v %v", retried, err)
+	}
+	sourceRequest := f.postInput(t, "owner", "find-reference", gin.H{
+		"content": "上面这段的官方文档呢？", "step_id": "s1", "reply_to_id": first.Reply.ID,
+	})
+	if !strings.Contains(sourceRequest.Body.String(), "event: done") ||
+		f.teacher.lastSearch.Query != "Go Channel 发送阻塞的条件" || !f.teacher.lastSearch.PreferOfficial {
+		t.Fatalf("wrong search context for selected reply: %+v", f.teacher.lastSearch)
 	}
 }
 
@@ -490,7 +520,7 @@ func TestRestIntentRoutesTeachingAndPreservesProgress(t *testing.T) {
 				if f.teacher.calls != 1 || f.teacher.searches != 1 || history[1].State == "sleepy" || len(history[1].Sources) != 1 {
 					t.Fatalf("teaching was skipped: calls=%d searches=%d reply=%+v", f.teacher.calls, f.teacher.searches, history[1])
 				}
-				if !strings.HasPrefix(f.teacher.lastSearch.Query, "Channel") || f.teacher.lastPrompt[len(f.teacher.lastPrompt)-1].Content != test.input {
+				if !strings.Contains(f.teacher.lastSearch.Query, "Channel") || f.teacher.lastPrompt[len(f.teacher.lastPrompt)-1].Content != test.input {
 					t.Fatalf("changed teaching request: search=%+v prompt=%+v", f.teacher.lastSearch, f.teacher.lastPrompt)
 				}
 			}

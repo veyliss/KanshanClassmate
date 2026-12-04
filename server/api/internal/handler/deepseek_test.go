@@ -99,7 +99,7 @@ func TestDeepSeekPlanAndTeachingWithSearchSources(t *testing.T) {
 		if body.ResponseFormat != nil || r.Header.Get("Accept") != "text/event-stream" || len(body.Messages) < 3 {
 			t.Fatal("missing teaching context or incorrect streaming mode")
 		}
-		for _, value := range []string{"快门控制曝光时间", "使用较短的曝光时间", "www.zhihu.com", "docs.example.org", `"citation":3`, `"knowledge_base":"曝光专题"`, `拍摄走动的人\n\n比较两种快门设置`} {
+		for _, value := range []string{"快门控制曝光时间", "使用较短的曝光时间", "www.zhihu.com", "docs.example.org", `"citation":1,"title":"快门实验笔记"`, `"knowledge_base":"曝光专题"`, `拍摄走动的人\n\n比较两种快门设置`} {
 			if !strings.Contains(body.Messages[1].Content, value) {
 				t.Fatalf("missing %q in the teaching context: %s", value, body.Messages[1].Content)
 			}
@@ -109,7 +109,7 @@ func TestDeepSeekPlanAndTeachingWithSearchSources(t *testing.T) {
 
 data: {"choices":[{"delta":{"content":"观察移动的人，"}}]}
 
-data: {"choices":[{"delta":{"content":"试着比较两次曝光 [3]。"},"finish_reason":"stop"}]}
+data: {"choices":[{"delta":{"content":"试着比较两次曝光 [1]。"},"finish_reason":"stop"}]}
 
 data: [DONE]
 
@@ -135,15 +135,15 @@ data: [DONE]
 		t.Fatal("incomplete teaching stream or reasoning exposed")
 	}
 	messages := payload[[]repository.ChatMessage](t, callLearning(t, router, "GET", path, session, "", "", 200))
-	if len(messages) != 2 || messages[1].Content != "观察移动的人，试着比较两次曝光 [3]。" || len(messages[1].Sources) != 3 {
+	if len(messages) != 2 || messages[1].Content != "观察移动的人，试着比较两次曝光 [1]。" || len(messages[1].Sources) != 3 {
 		t.Fatalf("teaching reply and its sources were not saved: %+v", messages)
 	}
-	for i, expected := range []string{zhihuURL, webURL, knowledgeURL} {
+	for i, expected := range []string{knowledgeURL, zhihuURL, webURL} {
 		if source := messages[1].Sources[i]; source.URL != expected || source.Provider != "zhihu" {
 			t.Fatalf("source lost publisher or retrieval provider: %+v", source)
 		}
 	}
-	if got := messages[1].Sources[2]; got.KnowledgeBase != "曝光专题" || got.Excerpt != "拍摄走动的人\n\n比较两种快门设置" {
+	if got := messages[1].Sources[0]; got.KnowledgeBase != "曝光专题" || got.Excerpt != "拍摄走动的人\n\n比较两种快门设置" {
 		t.Fatalf("knowledge source lost its attribution or excerpt: %+v", got)
 	}
 }

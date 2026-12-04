@@ -257,13 +257,15 @@ func FinishReply(ctx context.Context, db *sql.DB, userID string, reply ChatMessa
 }
 
 type Lesson struct {
-	Goal          string   `json:"goal"`
-	Stage         string   `json:"current_stage"`
-	Task          string   `json:"task"`
-	Memories      []string `json:"memories,omitempty"`
-	SelectedReply string   `json:"selected_reply,omitempty"`
-	ParentTopic   string   `json:"parent_topic,omitempty"`
-	BranchContext string   `json:"branch_context,omitempty"`
+	Goal             string   `json:"goal"`
+	Stage            string   `json:"current_stage"`
+	Task             string   `json:"task"`
+	Memories         []string `json:"memories,omitempty"`
+	SelectedReply    string   `json:"selected_reply,omitempty"`
+	ParentTopic      string   `json:"parent_topic,omitempty"`
+	BranchContext    string   `json:"branch_context,omitempty"`
+	SelectedQuestion string   `json:"-"`
+	RecentQuestions  []string `json:"-"`
 }
 
 func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requestID string) (Lesson, []provider.Turn, error) {
@@ -276,18 +278,21 @@ func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requ
 	}
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `SELECT g.input,COALESCE(substr(s.title,1,800),''),COALESCE(substr(s.description,1,2000),''),COALESCE(s.id,''),
-	COALESCE(target.content,''),s.branch_parent_id IS NOT NULL,COALESCE(substr(parent.title,1,400),''),COALESCE(substr(origin_reply.content,1,2000),'')
+	COALESCE(target.content,''),s.branch_parent_id IS NOT NULL,COALESCE(substr(parent.title,1,400),''),COALESCE(substr(origin_reply.content,1,2000),''),
+	COALESCE(substr(target_question.content,1,400),'')
 	FROM conversations c JOIN learning_goals g ON g.id=c.goal_id
 	JOIN users u ON u.id=c.user_id
 	JOIN messages m ON m.conversation_id=c.id AND m.request_id=? AND m.role='user'
 	LEFT JOIN learning_steps s ON s.id=m.step_id AND s.goal_id=g.id
 	LEFT JOIN learning_steps parent ON parent.id=s.branch_parent_id AND parent.goal_id=g.id
 	LEFT JOIN messages target ON target.id=m.reply_to_id AND target.conversation_id=c.id AND target.role='assistant' AND target.status='completed'
+	LEFT JOIN messages target_question ON target_question.conversation_id=c.id AND target_question.request_id=target.request_id
+		AND target_question.role='user' AND target_question.sequence>u.context_after_sequence
 	LEFT JOIN messages origin ON origin.id=s.branch_source_id AND origin.conversation_id=c.id AND origin.sequence>u.context_after_sequence
 	LEFT JOIN messages origin_reply ON origin_reply.conversation_id=c.id AND origin_reply.request_id=origin.request_id
 		AND origin_reply.role='assistant' AND origin_reply.status='completed'
 	WHERE c.id=? AND c.user_id=?`, requestID, conversationID, userID).
-		Scan(&lesson.Goal, &lesson.Stage, &lesson.Task, &stepID, &lesson.SelectedReply, &isBranch, &lesson.ParentTopic, &lesson.BranchContext)
+		Scan(&lesson.Goal, &lesson.Stage, &lesson.Task, &stepID, &lesson.SelectedReply, &isBranch, &lesson.ParentTopic, &lesson.BranchContext, &lesson.SelectedQuestion)
 	if err != nil {
 		return lesson, nil, err
 	}
@@ -309,7 +314,7 @@ func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requ
 		return lesson, nil, err
 	}
 	// Only complete pairs preceding this request are suitable as teaching history.
-	rows, err = tx.QueryContext(ctx, `SELECT role,content FROM (SELECT m.role,substr(m.content,1,2000) content,m.sequence
+	rows, err = tx.QueryContext(ctx, `SELECT role,content,stage FROM (SELECT m.role,substr(m.content,1,2000) content,m.sequence,COALESCE(m.step_id,'') stage
 		FROM messages m LEFT JOIN learning_steps s ON s.id=m.step_id
 		WHERE m.conversation_id=? AND ((? AND m.step_id=?) OR (NOT ? AND s.branch_parent_id IS NULL))
 		AND m.status='completed' AND m.sequence>(SELECT context_after_sequence FROM users WHERE id=?) AND m.sequence<(
@@ -323,8 +328,12 @@ func LessonContext(ctx context.Context, db *sql.DB, userID, conversationID, requ
 	var history []provider.Turn
 	for rows.Next() {
 		var m provider.Turn
-		if err = rows.Scan(&m.Role, &m.Content); err != nil {
+		var historyStep string
+		if err = rows.Scan(&m.Role, &m.Content, &historyStep); err != nil {
 			return lesson, nil, err
+		}
+		if historyStep == stepID && m.Role == "user" {
+			lesson.RecentQuestions = append(lesson.RecentQuestions, m.Content)
 		}
 		history = append(history, m)
 	}

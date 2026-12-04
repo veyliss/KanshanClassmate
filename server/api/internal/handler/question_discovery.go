@@ -47,7 +47,7 @@ func (api questionDiscoveryAPI) recommendations(c *gin.Context) {
 	if !ok {
 		return
 	}
-	topic := lessonSearchQuery(lesson, nil, lesson.Goal)
+	topic := joinSearchKeywords(trimSearchKeywords(lesson.Stage, 36), searchKeywords(lesson.Goal))
 	items, err := api.client.RecommendZhihuQuestions(c.Request.Context(), topic)
 	if err != nil {
 		questionDiscoveryError(c, err)
