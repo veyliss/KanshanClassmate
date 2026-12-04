@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { errorMessage, getSessionRevision, readSessionResource, restoreSession, subscribeSessionReset } from './api'
 import type { CompanionState, Home } from './api'
 import { CompanionImage, companionCaptions, useReducedMotion, type CompanionGesture, type GesturePlayback } from './Companion'
+import type { DesktopLearningRequest } from './desktopLearning'
 import { Icon } from './Icon'
-import { PetFocus, clockText, usePetFocus } from './PetFocus'
+import { PetFocus, clockText, useCountdown, usePetFocus } from './PetFocus'
 import { PetQuickReview, type PetReviewRound } from './PetQuickReview'
 import { PetSearch, usePetSearch } from './PetSearch'
+import { PetStudyTools } from './PetStudyTools'
 import { isOutfitUnlocked, PetWardrobe, readPetOutfit, savePetOutfit, type PetOutfit } from './PetWardrobe'
 import { companionDisplayState, useCompanion } from './useCompanion'
 import './pet.css'
@@ -59,7 +61,10 @@ declare global {
       onPetLayoutChanged?(callback: (layout: PetLayout) => void): () => void
       openWorkspace(): void
       openQuestion(): void
+      openLearning?(request: DesktopLearningRequest): void
+      onLearningRequested?(callback: (request: DesktopLearningRequest) => void): () => void
       closePet(): void
+      hidePet?(): void
       setCompanionState(state: CompanionState): void
       onCompanionStateChanged(callback: (state: CompanionState) => void): () => void
       onQuestionRequested(callback: () => void): () => void
@@ -106,6 +111,7 @@ export function DesktopPet() {
   const [refreshing, setRefreshing] = useState(false)
   const toggleButton = useRef<HTMLButtonElement>(null)
   const panelElement = useRef<HTMLElement>(null)
+  const searchReading = useRef<{ id: number; top: number } | null>(null)
   const retryButton = useRef<HTMLButtonElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
   const homeRequest = useRef<AbortController | null>(null)
@@ -121,6 +127,8 @@ export function DesktopPet() {
   const recoverSession = useCallback(async (cause: unknown) => { await restoreSession(cause) }, [])
   const companion = useCompanion({ active: true, greetingEligible: true, onUnauthorized: recoverSession })
   const search = usePetSearch()
+  const searchResultID = search.result?.id
+  const reviewRemaining = useCountdown(reviewRound && !reviewRound.flipped ? reviewRound.deadline : null)
   const { settings, greeting } = companion
   const displayState = companionDisplayState(state, settings)
   const resting = settings?.resting
@@ -131,6 +139,11 @@ export function DesktopPet() {
   const previousFocus = useRef(focus.phase)
   const reducedMotion = useReducedMotion()
   const canInteract = settings?.resting === false && displayState !== 'thinking' && !companion.saving && !focusRunning && !walking
+  const receipt = settings?.do_not_disturb === false && displayState !== 'sleepy' && !walking
+    ? search.result?.unread ? { text: '回答好了', view: 'search' as const, label: '查看回答' }
+      : reviewRound && !reviewRound.flipped && !reviewRound.deadlineSeen && reviewRemaining === 0
+        ? { text: '可以翻面了', view: 'review' as const, label: '查看复习卡片' } : undefined
+    : undefined
   const canAutoplay = displayState === 'idle' && canInteract && !settings.do_not_disturb
   const walkingGesture = walkPhase === 'looking' && gesture?.kind === 'peek'
   const gestureBlocked = displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ||
@@ -183,6 +196,12 @@ export function DesktopPet() {
 
   useEffect(() => { setIdleCaptionIndex(0) }, [greeting])
 
+  const rememberSearchReading = useCallback(() => {
+    const panel = panelElement.current
+    const resultID = panel?.dataset.searchResult
+    if (panel && resultID) searchReading.current = { id: Number(resultID), top: panel.scrollTop }
+  }, [])
+
   useEffect(() => {
     if (!canRotateCaption) return
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -202,10 +221,13 @@ export function DesktopPet() {
 
   useEffect(() => {
     if (hasNativeLayout || !expanded) return
-    const close = () => setWebExpanded(false)
+    const close = () => {
+      rememberSearchReading()
+      setWebExpanded(false)
+    }
     window.addEventListener('blur', close)
     return () => window.removeEventListener('blur', close)
-  }, [expanded, hasNativeLayout])
+  }, [expanded, hasNativeLayout, rememberSearchReading])
 
   useEffect(() => {
     if (!canAutoplay || expanded || gesture || reducedMotion) return
@@ -244,6 +266,7 @@ export function DesktopPet() {
     let recoverFrame = 0
     const unsubscribeLayout = desktop?.onPetLayoutChanged?.(next => {
       cancelAnimationFrame(recoverFrame)
+      if (!next.expanded) rememberSearchReading()
       setLayout(next)
       if (next.detachedCallout && next.panelRevision === undefined) {
         recoverFrame = requestAnimationFrame(() => {
@@ -256,6 +279,7 @@ export function DesktopPet() {
     const unsubscribeSession = subscribeSessionReset(() => {
       setHome(null)
       setReviewRound(null)
+      searchReading.current = null
       setWardrobe(null)
       if (!homeRequest.current) setRetry(previous => previous + 1)
     })
@@ -270,7 +294,7 @@ export function DesktopPet() {
       unsubscribeWalk?.()
       unsubscribeSession()
     }
-  }, [desktop, ensurePanelHost])
+  }, [desktop, ensurePanelHost, rememberSearchReading])
 
   useLayoutEffect(() => {
     if (!panelHost) return
@@ -290,6 +314,26 @@ export function DesktopPet() {
     observer.observe(document.head, { childList: true, subtree: true, characterData: true })
     return () => observer.disconnect()
   }, [panelHost])
+
+  const restoreSearchReading = useEffectEvent(() => {
+    const panel = panelElement.current
+    if (!panel) return
+    const saved = searchReading.current
+    if (saved && saved.id === searchResultID && (saved.top > 0 || !search.result?.unread)) {
+      panel.scrollTop = saved.top
+    } else if (search.result?.unread) {
+      const result = panel.querySelector<HTMLElement>('.pet-search-result')
+      if (result) {
+        panel.scrollTop = result.offsetTop - panel.clientTop
+        result.focus({ preventScroll: true })
+      }
+    } else {
+      panel.scrollTop = 0
+    }
+  })
+  useLayoutEffect(() => {
+    if (expanded && panelView === 'search') restoreSearchReading()
+  }, [expanded, panelView, panelHost, searchResultID])
 
   const panelRevision = layout?.panelRevision
   useLayoutEffect(() => {
@@ -354,9 +398,16 @@ export function DesktopPet() {
   }, [expanded, needsHome, panelHost, retry])
 
   function setPanelOpen(next: boolean) {
+    if (!next) rememberSearchReading()
     if (next && desktop?.showPetPanel) ensurePanelHost()
     desktop?.expandPet(next)
     if (!hasNativeLayout) setWebExpanded(next)
+  }
+
+  function selectPanelView(view: PanelView) {
+    if (view === panelView) return
+    rememberSearchReading()
+    setPanelView(view)
   }
 
   function leaveHead() {
@@ -382,6 +433,7 @@ export function DesktopPet() {
     if (walking) { desktop?.returnFromWalk?.(); return }
     if (!expanded) {
       if (displayState === 'sleepy') setPanelView('study')
+      else if (receipt) setPanelView(receipt.view)
       else if (panelView !== 'search' && !(panelView === 'review' && reviewRound)) setPanelView(focus.phase === 'ready' ? 'study' : 'focus')
     }
     setPanelOpen(!expanded)
@@ -404,6 +456,11 @@ export function DesktopPet() {
     if (!desktop) { window.location.assign(question ? '/?tab=learn' : '/'); return }
     if (question) desktop.openQuestion()
     else desktop.openWorkspace()
+    setPanelOpen(false)
+  }
+
+  function openLearning(request: DesktopLearningRequest) {
+    desktop?.openLearning?.(request)
     setPanelOpen(false)
   }
 
@@ -431,7 +488,7 @@ export function DesktopPet() {
   const idleCaption = greeting && idleCaptionIndex === 0
     ? (greeting.goal_id ? '回来啦，接着学吧。' : '欢迎回来。') : idleCaptions[idleCaptionIndex % idleCaptions.length]
   const gestureCaption = activeGesture && gestureMessages[activeGesture.kind]
-  const statusCaption = walkCaption || focusCaption || gestureCaption
+  const statusCaption = walkCaption || receipt?.text || focusCaption || gestureCaption
   const caption = displayState === 'sleepy' ? companionCaptions.sleepy : highFiveFeedback ? gestureMessages.highFive
     : statusCaption || (displayState === 'idle' ? idleCaption : companionCaptions[displayState])
   const showingFocusCaption = focusCaption && caption === focusCaption
@@ -465,14 +522,14 @@ export function DesktopPet() {
       }}>
       <div className="pet-figure" style={figureStyle}>
         <button type="button" className="pet-toggle" ref={toggleButton}
-          aria-label={walkPhase === 'returning' ? '正在返回' : walking ? '结束散步并返回' : expanded ? '收起快捷面板' : '展开快捷面板'} aria-expanded={expanded}
+          aria-label={walkPhase === 'returning' ? '正在返回' : walking ? '结束散步并返回' : expanded ? '收起快捷面板' : receipt?.label || '展开快捷面板'} aria-expanded={expanded}
           aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={togglePanel}
           onPointerMove={trackHead} onPointerLeave={leaveHead} onPointerDown={leaveHead}
           onContextMenu={event => {
             event.preventDefault()
             leaveHead()
             if (walking) return
-            setPanelView('play')
+            selectPanelView('play')
             if (!expanded) setPanelOpen(true)
           }}>
           <CompanionImage state={pose} outfit={outfit} gesture={activeGesture} onGestureEnd={finishGesture}
@@ -482,18 +539,21 @@ export function DesktopPet() {
       </div>
       {renderCallout(expanded ? (
           <section className="pet-panel" id="pet-panel" ref={panelElement} aria-label="桌宠快捷面板"
-            data-view={panelView} tabIndex={panelView === 'search' ? 0 : undefined}>
+            data-view={panelView} data-search-result={panelView === 'search' ? searchResultID : undefined}
+            tabIndex={panelView === 'search' ? 0 : undefined}>
             <header className="pet-panel-header">
               {panelView === 'study' || panelView === 'play' || panelView === 'search' ? (
                 <nav className="pet-panel-nav" aria-label="快捷面板">
-                  <button type="button" aria-pressed={panelView === 'study'} onClick={() => setPanelView('study')}>学习</button>
-                  <button type="button" aria-pressed={panelView === 'play'} onClick={() => setPanelView('play')}>互动</button>
-                  <button type="button" aria-pressed={panelView === 'search'} onClick={() => setPanelView('search')}>搜索</button>
+                  <button type="button" aria-pressed={panelView === 'study'} onClick={() => selectPanelView('study')}>学习</button>
+                  <button type="button" aria-pressed={panelView === 'play'} onClick={() => selectPanelView('play')}>互动</button>
+                  <button type="button" aria-pressed={panelView === 'search'} onClick={() => selectPanelView('search')}>搜索</button>
                 </nav>
-              ) : <button type="button" className="pet-panel-back" onClick={() => setPanelView('play')}>
-                <Icon name="chevronRight" size={13} />返回互动
+              ) : <button type="button" className="pet-panel-back" onClick={() => setPanelView(panelView === 'focus' ? 'study' : 'play')}>
+                <Icon name="chevronRight" size={13} />{panelView === 'focus' ? '返回学习' : '返回互动'}
               </button>}
-              {desktop && <button type="button" className="pet-close" onClick={() => desktop.closePet()}>关闭桌宠</button>}
+              {desktop && <button type="button" className="pet-close" onClick={() => desktop.hidePet ? desktop.hidePet() : desktop.closePet()}>
+                {desktop.hidePet ? '隐藏桌宠' : '关闭桌宠'}
+              </button>}
             </header>
             {highFiveFeedback && <p className="pet-gesture-feedback" role="status">{gestureMessages.highFive}</p>}
             {panelView === 'study' ? <>
@@ -521,6 +581,8 @@ export function DesktopPet() {
               </button>
               {goal && <button type="button" onClick={() => open(true)}><Icon name="chat" size={15} />快速提问</button>}
             </div>
+            <PetStudyTools focusLabel={focus.phase === 'ready' ? '25 分钟' : clockText(focus.remaining)}
+              onFocus={() => setPanelView('focus')} onLearn={desktop?.openLearning ? openLearning : undefined} />
             <div className="pet-settings" role="group" aria-label="陪伴设置" aria-busy={companion.loading || companion.saving}>
               {settings && <>
                 <div className="pet-toggles">
@@ -563,18 +625,19 @@ export function DesktopPet() {
                 </button>
               </div>
             </div> : panelView === 'search' ? (
-              <PetSearch search={search} />
+              <PetSearch search={search} onLearn={desktop?.openLearning ? openLearning : undefined} />
             ) : panelView === 'focus' ? (
               <PetFocus focus={focus} resting={displayState === 'sleepy'} canStart={resting === false && !walking && !highFiving} />
             ) : panelView === 'wardrobe' ? (
               <PetWardrobe equipped={outfit} xp={home?.total_xp ?? null} error={error} onEquip={equipOutfit}
                 onRetry={() => setRetry(previous => previous + 1)} />
             ) : (
-              <PetQuickReview round={reviewRound} setRound={setReviewRound} openWorkspace={() => open(false)} />
+              <PetQuickReview round={reviewRound} setRound={setReviewRound} remaining={reviewRemaining} openWorkspace={() => open(false)} />
             )}
           </section>
         ) : <p className="pet-caption" data-focus={showingFocusCaption ? focus.phase : undefined}
-          role={showingFocusCaption && focusRunning ? 'timer' : statusCaption && !activeGesture?.automatic ? 'status' : undefined}>
+          data-receipt={receipt && caption === receipt.text || undefined}
+          role={showingFocusCaption && focusRunning ? 'timer' : receipt || statusCaption && !activeGesture?.automatic ? 'status' : undefined}>
           {showingFocusCaption && <Icon name={focus.phase === 'done' ? 'flag' : 'clock'} size={13} />}
           {caption}
         </p>)}

@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { sourceURL } from './api'
@@ -8,8 +9,8 @@ const answerComponents: Components = {
   table: ({ children }) => <div className="zhida-table" role="region" aria-label="回答中的表格，可横向滚动" tabIndex={0}><table>{children}</table></div>,
 }
 
-export function ZhidaAnswer({ text }: { text: string }) {
-  return <div className="zhida-response">
+export function ZhidaAnswer({ text, ref }: { text: string; ref?: Ref<HTMLDivElement> }) {
+  return <div className="zhida-response" ref={ref}>
     <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']} components={answerComponents}
       urlTransform={url => sourceURL(url) || ''}>{text}</ReactMarkdown>
   </div>

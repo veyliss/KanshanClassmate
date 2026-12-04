@@ -17,6 +17,7 @@ import { saveRecentBranch, studyStorageKey } from './recentLessons'
 import { LearningNotes, type NoteLocation, type NoteQuote } from './LearningNotes'
 import { ConclusionDraftDialog, StageConclusionSummary } from './StageConclusions'
 import { clearSentEvidence, ConfirmLearningResultDialog, evidenceLabels, LearningEvidenceDialog, resultLabels } from './LearningResults'
+import { desktopLearningDraftLimit } from './desktopLearning'
 import { readStudyDraft, saveStudyDraft } from './studyDrafts'
 import './learn.css'
 
@@ -47,7 +48,7 @@ type Props = {
   completed: boolean
   onComplete: () => void
   nextStage?: { title: string; label: string; open: () => void }
-  promptRequest?: { id: number; text: string }
+  promptRequest?: { id: number; text: string; onApplied?: () => void }
   reviewID?: string | null
   onExitReview: () => void
   onRestCommitted: () => void
@@ -105,7 +106,8 @@ export function Learn({
   const durableDraftKey = studyStorageKey(readingPositions.userID, `draft.${readingScope}`)
   const quizKey = studyStorageKey(readingPositions.userID, `quiz.${readingScope}`)
   const branchAttemptKey = studyStorageKey(readingPositions.userID, `branch-attempt.${readingScope}`)
-  const [{ text: draft, replyToID }, setDraft] = useState(() => readDraft(draftKey, durableDraftKey))
+  const [draftState, setDraft] = useState(() => ({ key: durableDraftKey, ...readDraft(draftKey, durableDraftKey) }))
+  const { text: draft, replyToID } = draftState.key === durableDraftKey ? draftState : readDraft(draftKey, durableDraftKey)
   const [quiz, setQuiz] = useState(() => ({ key: quizKey, draft: readStudyDraft<QuizDraft>(quizKey) }))
   const quizDraft = quiz.key === quizKey ? quiz.draft : undefined
   const quizRequestID = quizDraft?.requestID
@@ -161,7 +163,7 @@ export function Learn({
   useEffect(() => {
     lastSuggestion.current = ''
     entrance.current = null
-    setDraft(readDraft(draftKey, durableDraftKey))
+    setDraft({ key: durableDraftKey, ...readDraft(draftKey, durableDraftKey) })
     setStageOpen(false)
     setPrefillError('')
     setBranchError('')
@@ -222,7 +224,7 @@ export function Learn({
 
   function updateDraft(text: string, reference = replyToID) {
     const replyToID = text ? reference : null
-    setDraft({ text, replyToID })
+    setDraft({ key: durableDraftKey, text, replyToID })
     setPrefillError('')
     try {
       if (text) localStorage.setItem(durableDraftKey, JSON.stringify({ text, replyToID }))
@@ -238,9 +240,14 @@ export function Learn({
 
   useEffect(() => {
     if (loading || !promptRequest || appliedPrompt.current === promptRequest.id) return
+    if (promptRequest.onApplied) {
+      if (editingQuiz || !prefill(promptRequest.text, replyToID, true)) return
+      promptRequest.onApplied()
+    } else {
+      prefill(promptRequest.text)
+    }
     appliedPrompt.current = promptRequest.id
-    prefill(promptRequest.text)
-  }, [loading, promptRequest])
+  }, [draft, editingQuiz, loading, promptRequest])
 
   useLayoutEffect(() => {
     const container = conversation.current
@@ -291,18 +298,19 @@ export function Learn({
     }
   }, [messages, draftKey])
 
-  function prefill(text: string, reference: string | null = null) {
+  function prefill(text: string, reference: string | null = null, append = false) {
     let nextDraft = text
-    if (draft.trim() && draft !== lastSuggestion.current) {
+    if (draft.trim() && (append || draft !== lastSuggestion.current)) {
       nextDraft = draft.endsWith(text) ? draft : `${draft.trimEnd()}\n${text}`
     }
-    if (nextDraft.length > 8000) {
-      setPrefillError('提问字数已满，精简后可以加入快捷提问。')
-    } else {
-      updateDraft(nextDraft, reference)
-      lastSuggestion.current = text
+    if (nextDraft.length > desktopLearningDraftLimit) {
+      setPrefillError(append ? '精简现有草稿后，可以加入桌宠带来的问题。' : '提问字数已满，精简后可以加入快捷提问。')
+      return false
     }
+    updateDraft(nextDraft, reference)
+    if (!append) lastSuggestion.current = text
     composerInput.current?.focus({ preventScroll: true })
+    return true
   }
 
   function updateScrollMode(container: HTMLElement) {

@@ -1,5 +1,6 @@
 const path = require('node:path')
-const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron')
+const fs = require('node:fs')
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray } = require('electron')
 const { fitPetIntoWorkArea, leg, walkAlongEdge, walkPosition } = require('./pet-walk.cjs')
 
 function workspaceOrigin() {
@@ -12,7 +13,9 @@ function workspaceOrigin() {
 }
 
 let origin
+let quitting = false
 let pet
+let petHidden = false
 let petPanel
 let petLayout
 let panelRevision = 0
@@ -20,7 +23,11 @@ let panelOffset
 let panelInteractive = false
 let petMoveTimer
 let petWalk
+let tray
+let savedPetPosition
 let workspace
+let workspaceLearningReady = false
+const learningRequests = []
 let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 const petPanelName = 'kanshan-pet-panel'
@@ -86,7 +93,7 @@ function makeWindow(options) {
 async function load(window, url) {
   try {
     await window.loadURL(url)
-    if (!window.isDestroyed()) window.show()
+    if (!window.isDestroyed() && (window !== pet || !petHidden)) window.show()
   } catch {
     if (window.isDestroyed()) return
     dialog.showErrorBox('学习空间打开失败', '请确认学习空间已启动：' + origin)
@@ -174,6 +181,7 @@ function followPetPanel() {
 }
 
 function arrangePet(expanded, fitToScreen = false) {
+  if (quitting || !pet || pet.isDestroyed() || !pet.webContents || pet.webContents.isDestroyed()) return
   let figure = figureOnScreen()
   const area = screen.getDisplayMatching(figure).workArea
   const detachedCallout = petLayout.detachedCallout
@@ -199,7 +207,7 @@ function arrangePet(expanded, fitToScreen = false) {
       panelInteractive = false
       if (detachedCallout) petPanel.setIgnoreMouseEvents(true)
       else petPanel.hide()
-      if (returnFocus) pet.focus()
+      if (returnFocus && !petHidden) pet.focus()
     }
   }
 
@@ -218,7 +226,7 @@ function collapsePetOnBlur() {
   if (!window || !petLayout.expanded) return
   // Allow native focus to settle when the pointer moves between the pet and its panel.
   setImmediate(() => {
-    if (pet !== window || !petLayout.expanded || pet.isFocused() || petPanel?.isFocused()) return
+    if (quitting || pet !== window || !petLayout.expanded || pet.isFocused() || petPanel?.isFocused()) return
     arrangePet(false)
   })
 }
@@ -315,16 +323,91 @@ function finishWalkAfterDisplayChange(display) {
   finishPetWalk()
 }
 
+function petPositionFile() {
+  return path.join(app.getPath('userData'), 'pet-position.json')
+}
+
+function readPetPosition() {
+  try {
+    const position = JSON.parse(fs.readFileSync(petPositionFile(), 'utf8'))
+    if (Number.isInteger(position?.x) && Number.isInteger(position.y) && Number.isInteger(position.displayID)) return position
+  } catch { /* A new installation can use the default position. */ }
+}
+
+function savePetPosition() {
+  const figure = figureOnScreen()
+  const position = { x: figure.x, y: figure.y, displayID: screen.getDisplayMatching(figure).id }
+  if (position.x === savedPetPosition?.x && position.y === savedPetPosition.y && position.displayID === savedPetPosition.displayID) return
+  try {
+    const file = petPositionFile()
+    fs.writeFileSync(file + '.tmp', JSON.stringify(position))
+    fs.renameSync(file + '.tmp', file)
+    savedPetPosition = position
+  } catch { /* An unavailable file does not prevent moving or hiding the pet. */ }
+}
+
+function fitAfterDisplayChange(display) {
+  if (quitting || !pet || pet.isDestroyed()) return
+  finishWalkAfterDisplayChange(display)
+  if (petWalk) return
+  arrangePet(petLayout.expanded, true)
+  savePetPosition()
+}
+
+function updateTrayMenu() {
+  if (!tray || quitting) return
+  const shown = !!pet && !petHidden
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示桌宠', enabled: !shown, click: openPet },
+    { label: '隐藏桌宠', enabled: shown, click: hidePet },
+    { type: 'separator' },
+    { label: '退出', role: 'quit' },
+  ]))
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, '../../assets/liu-kanshan/animations/idle-still.png'))
+    .crop({ x: 68, y: 47, width: 195, height: 272 }).resize({ height: 18, quality: 'best' })
+  tray = new Tray(icon)
+  tray.setToolTip('看山同学桌宠')
+  updateTrayMenu()
+}
+
+function hidePet() {
+  if (!pet || pet.isDestroyed() || petHidden) return
+  petHidden = true
+  finishPetWalk()
+  arrangePet(false, true)
+  savePetPosition()
+  petPanel?.hide()
+  pet.hide()
+  updateTrayMenu()
+}
+
 function openPet() {
-  if (pet && !pet.isDestroyed()) { pet.show(); return }
-  const area = screen.getPrimaryDisplay().workArea
+  if (quitting) return
+  if (pet && !pet.isDestroyed()) {
+    if (petHidden) {
+      petHidden = false
+      arrangePet(false, true)
+      if (!pet.webContents.isLoading()) pet.showInactive()
+      updateTrayMenu()
+    } else if (!pet.webContents.isLoading()) pet.show()
+    return
+  }
+  petHidden = false
+  const display = screen.getAllDisplays().find(candidate => candidate.id === savedPetPosition?.displayID) ?? screen.getPrimaryDisplay()
+  const area = display.workArea
   const width = Math.min(110, area.width)
   const height = Math.min(128, area.height)
+  const position = savedPetPosition ? fitPetIntoWorkArea({ ...savedPetPosition, width, height: Math.min(136, area.height) }, area) : {
+    x: Math.max(area.x, area.x + area.width - width - 24),
+    y: Math.max(area.y, area.y + area.height - height - 24),
+  }
   petLayout = { expanded: false, figure: { x: 0, y: 0, width, height } }
   pet = makeWindow({
     title: '桌宠', width, height,
-    x: Math.max(area.x, area.x + area.width - width - 24),
-    y: Math.max(area.y, area.y + area.height - height - 24),
+    x: position.x, y: position.y,
     alwaysOnTop: true, frame: false,
     transparent: true, backgroundColor: '#00000000', hasShadow: false,
     resizable: false, fullscreenable: false, maximizable: false,
@@ -348,7 +431,10 @@ function openPet() {
     clearTimeout(petMoveTimer)
     // Let the native drag finish before repositioning the bubble or panel.
     petMoveTimer = setTimeout(() => {
-      if (!petWalk) arrangePet(petLayout.expanded, true)
+      if (!petWalk) {
+        arrangePet(petLayout.expanded, true)
+        savePetPosition()
+      }
     }, 180)
   })
   pet.on('blur', collapsePetOnBlur)
@@ -357,7 +443,9 @@ function openPet() {
     finishPetWalk(false)
     pet = undefined
     destroyPetPanel()
+    updateTrayMenu()
   })
+  updateTrayMenu()
   void load(pet, origin + '/?view=pet')
 }
 
@@ -372,11 +460,28 @@ function openWorkspace(question) {
     title: '看山同学', width: 1040, height: 760, minWidth: 340, minHeight: 420,
     backgroundColor: '#f7f6eb',
   })
+  workspace.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) workspaceLearningReady = false
+  })
   workspace.on('closed', () => {
     workspace = undefined
+    workspaceLearningReady = false
+    learningRequests.length = 0
     setCompanionState('idle')
   })
   void load(workspace, origin + (question ? '/?tab=learn' : '/'))
+}
+
+function deliverLearningRequests() {
+  if (!workspaceLearningReady || !workspace || workspace.isDestroyed()) return
+  for (const request of learningRequests.splice(0)) workspace.webContents.send('workspace:learning', request)
+}
+
+function validLearningRequest(request) {
+  const identifier = value => typeof value === 'string' && value.length > 0 && value.length <= 200
+  if (!request || !identifier(request.userID)) return false
+  if (request.kind === 'draft') return typeof request.text === 'string' && request.text.trim().length > 0 && request.text.length <= 8000
+  return request.kind === 'review' && identifier(request.goalID) && identifier(request.stepID) && identifier(request.reviewID)
 }
 
 function setCompanionState(state) {
@@ -393,10 +498,11 @@ function fromWindow(event, window, allowBlank = false) {
 
 app.whenReady().then(() => {
   origin = workspaceOrigin()
+  savedPetPosition = readPetPosition()
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   ipcMain.on('pet:expand', (event, expanded) => {
-    if (!fromWindow(event, pet) || typeof expanded !== 'boolean') return
+    if (!fromWindow(event, pet) || typeof expanded !== 'boolean' || (petHidden && expanded)) return
     if (petWalk) {
       if (expanded) returnFromWalk()
       return
@@ -410,7 +516,7 @@ app.whenReady().then(() => {
     else returnFromWalk()
   })
   ipcMain.on('pet:show-panel', (event, revision) => {
-    if (!fromWindow(event, pet) || !petPanel || typeof revision !== 'number' || petLayout.panelRevision !== revision) return
+    if (!fromWindow(event, pet) || petHidden || !petPanel || typeof revision !== 'number' || petLayout.panelRevision !== revision) return
     if (petLayout.expanded && !panelInteractive) {
       panelInteractive = true
       if (petLayout.detachedCallout) petPanel.setIgnoreMouseEvents(false)
@@ -421,7 +527,19 @@ app.whenReady().then(() => {
   ipcMain.on('pet:workspace', (event, mode) => {
     if (fromWindow(event, pet) && (mode === 'learn' || mode === 'workspace')) openWorkspace(mode === 'learn')
   })
+  ipcMain.on('pet:learning', (event, request) => {
+    if (!fromWindow(event, pet) || !validLearningRequest(request)) return
+    learningRequests.push(request)
+    openWorkspace(false)
+    deliverLearningRequests()
+  })
+  ipcMain.on('workspace:learning-ready', event => {
+    if (!fromWindow(event, workspace)) return
+    workspaceLearningReady = true
+    deliverLearningRequests()
+  })
   ipcMain.on('pet:close', event => { if (fromWindow(event, pet)) pet.close() })
+  ipcMain.on('pet:hide', event => { if (fromWindow(event, pet)) hidePet() })
   ipcMain.on('workspace:companion-state', (event, state) => {
     if (fromWindow(event, workspace) && companionStates.has(state)) setCompanionState(state)
   })
@@ -435,12 +553,23 @@ app.whenReady().then(() => {
   ipcMain.on('pet:request-companion-state', event => {
     if (fromWindow(event, pet)) event.sender.send('pet:companion-state', companionState)
   })
-  screen.on('display-removed', (_event, display) => finishWalkAfterDisplayChange(display))
+  screen.on('display-removed', (_event, display) => fitAfterDisplayChange(display))
   screen.on('display-metrics-changed', (_event, display, changes) => {
-    if (changes.includes('bounds') || changes.includes('workArea')) finishWalkAfterDisplayChange(display)
+    if (changes.includes('bounds') || changes.includes('workArea')) fitAfterDisplayChange(display)
   })
+  createTray()
   openPet()
-  app.on('activate', openPet)
+  app.on('activate', (_event, hasVisibleWindows) => {
+    if (!petHidden || !hasVisibleWindows) openPet()
+  })
 }).catch(error => { dialog.showErrorBox('桌面伙伴启动失败', error.message); app.quit() })
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('before-quit', () => {
+  quitting = true
+  clearTimeout(petMoveTimer)
+  if (pet && !pet.isDestroyed() && !petWalk) savePetPosition()
+  finishPetWalk(false)
+  destroyPetPanel()
+})
+
+app.on('window-all-closed', () => { if (!tray && process.platform !== 'darwin') app.quit() })

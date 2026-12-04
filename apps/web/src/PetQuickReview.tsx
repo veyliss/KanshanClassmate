@@ -3,15 +3,16 @@ import { api, APIError, errorMessage, getSessionRevision, readSessionResource, r
 import type { KnowledgeCard, KnowledgeCardSummary } from './api'
 import { Icon } from './Icon'
 import { Markdown } from './Markdown'
-import { useCountdown } from './PetFocus'
+import { usePetReceiptSeen } from './usePetReceiptSeen'
 
 const reviewLength = 30_000
-export type PetReviewRound = { card: KnowledgeCardSummary; deadline: number; session: number; flipped: boolean }
+export type PetReviewRound = { card: KnowledgeCardSummary; deadline: number; session: number; flipped: boolean; deadlineSeen?: boolean }
 type Deck = { cards: KnowledgeCardSummary[]; session: number }
 
-export function PetQuickReview({ round, setRound, openWorkspace }: {
+export function PetQuickReview({ round, setRound, remaining, openWorkspace }: {
   round: PetReviewRound | null
   setRound: Dispatch<SetStateAction<PetReviewRound | null>>
+  remaining: number
   openWorkspace: () => void
 }) {
   const [deck, setDeck] = useState<Deck | null>(null)
@@ -21,9 +22,14 @@ export function PetQuickReview({ round, setRound, openWorkspace }: {
   const [answer, setAnswer] = useState<KnowledgeCard | null>(null)
   const [answerError, setAnswerError] = useState('')
   const [answerAttempt, setAnswerAttempt] = useState(0)
+  const timing = useRef<HTMLSpanElement>(null)
   const flipped = round?.flipped ?? false
-  const remaining = useCountdown(round && !flipped ? round.deadline : null)
   const cards = deck?.cards
+  const due = round && !flipped && !round.deadlineSeen && remaining === 0 && cards?.some(card => card.id === round.card.id)
+
+  usePetReceiptSeen(timing, due ? round.deadline : undefined, deadline => {
+    setRound(current => current?.deadline === deadline && !current.flipped ? { ...current, deadlineSeen: true } : current)
+  })
 
   useEffect(() => subscribeSessionReset(() => {
     setDeck(null)
@@ -107,7 +113,7 @@ export function PetQuickReview({ round, setRound, openWorkspace }: {
       </> : <>
         <div className="pet-review-card">
           <strong>{round.card.title}</strong>
-          {!flipped && <span className="pet-review-timing" role={remaining === 0 ? 'status' : 'timer'}>
+          {!flipped && <span className="pet-review-timing" ref={timing} role={remaining === 0 ? 'status' : 'timer'}>
             {remaining === 0 ? '时间到，可以翻面了' : `还剩 ${Math.ceil(remaining / 1000)} 秒`}
           </span>}
           {flipped && (answer ? <div className="pet-review-answer" tabIndex={0} aria-label="知识卡讲解"><Markdown content={answer.content} /></div>

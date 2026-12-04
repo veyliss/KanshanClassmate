@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react'
 import {
   api,
   APIError,
@@ -36,6 +36,7 @@ import { companionDisplayState, useCompanion, type CompanionSettings } from './u
 import { CompanionGreeting } from './CompanionGreeting'
 import { CompanionPreferences } from './CompanionPreferences'
 import type { NoteLocation } from './LearningNotes'
+import type { DesktopLearningRequest } from './desktopLearning'
 
 const pendingKey = 'kanshan.pending-goal'
 const Learn = lazy(async () => ({ default: (await import('./Learn')).Learn }))
@@ -95,6 +96,9 @@ export function App() {
   const [state, setState] = useState<CompanionState>('idle')
   const [focusVersion, setFocusVersion] = useState(() => window.kanshanDesktop && viewFromURL() === 'learn' ? 1 : 0)
   const [promptRequest, setPromptRequest] = useState<{ id: number; text: string }>()
+  const [desktopRequests, setDesktopRequests] = useState<DesktopLearningRequest[]>([])
+  const [desktopDrafts, setDesktopDrafts] = useState<{ id: number; text: string }[]>([])
+  const desktopDraft = desktopDrafts[0]
   const [recentLessons, setRecentLessons] = useState(() => new Map<string, RecentLesson>())
   const [conversationReading, setConversationReading] = useState<ConversationReadingStore | null>(null)
   const [conversations] = useState(() => new Map<string, LearningConversation>())
@@ -166,6 +170,8 @@ export function App() {
     initialization.current += 1
     homeRequest.current += 1
     setHome(null)
+    setDesktopRequests([])
+    setDesktopDrafts([])
     setGoalID(null)
     setRoadmapGoalID(null)
     setStepID(null)
@@ -461,6 +467,30 @@ export function App() {
       setFocusVersion(previous => previous + 1)
     })
   ), [navigate])
+
+  useEffect(() => window.kanshanDesktop?.onLearningRequested?.(request => {
+    setDesktopRequests(current => [...current, request])
+  }), [])
+
+  const acceptDesktopRequest = useEffectEvent((request: DesktopLearningRequest) => {
+    if (request.userID !== studyOwner.current) {
+      setNotice('学习会话已更换，请从桌宠重新打开。')
+    } else if (request.kind === 'review') {
+      void continueTo(request.goalID, request.stepID, request.reviewID)
+    } else {
+      navigate('learn')
+      const draft = { id: ++promptID.current, text: request.text }
+      setDesktopDrafts(current => [...current, draft])
+      setFocusVersion(previous => previous + 1)
+    }
+  })
+
+  useEffect(() => {
+    if (loading || !home || !conversationReading || !desktopRequests.length) return
+    const request = desktopRequests[0]
+    setDesktopRequests(current => current[0] === request ? current.slice(1) : current)
+    acceptDesktopRequest(request)
+  }, [conversationReading, desktopRequests, home, loading])
 
   useEffect(() => {
     window.kanshanDesktop?.setCompanionState?.(state)
@@ -829,7 +859,9 @@ export function App() {
             {view === 'learn' && (lessonGoal && step && conversationReading && (!branchID || branch)
               ? <Suspense fallback={<p className="workspace-loading" role="status">正在打开学习空间…</p>}>
                 <Learn key={lessonGoal.conversation_id} conversationSession={conversationFor(lessonGoal.conversation_id)} readingPositions={conversationReading}
-                onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion} promptRequest={promptRequest}
+                onOpenPartner={() => setPartnerOpen(true)} focusVersion={focusVersion}
+                promptRequest={desktopDraft ? { ...desktopDraft, onApplied: () => setDesktopDrafts(current =>
+                  current[0] === desktopDraft ? current.slice(1) : current) } : promptRequest}
                 reviewID={reviewID} onExitReview={() => { navigationVersion.current += 1; setReviewID(null) }}
                 headerLeading={<MobilePartnerButton openPartner={() => setPartnerOpen(true)} />}
                 goalContext={learningGoalContext} onOpenPath={() => openRoadmap(lessonGoal.id)}
@@ -865,6 +897,7 @@ export function App() {
               </section>
               : <section className="empty"><Icon name="book" size={31} /><h2>开启第一段学习对话</h2>
                 <p>先定一个目标，再跟看山一起开始第一阶段。</p>
+                {desktopDraft && <p role="status">创建目标后，桌宠带来的问题会加入学习草稿。</p>}
                 <button className="primary" onClick={newGoal}>创建学习目标<Icon name="arrowRight" size={16} /></button></section>)}
             {view === 'growth' && <Growth home={home} onContinue={continueTo} onCreateGoal={newGoal} onUnauthorized={recoverSession} />}
             {view === 'explore' && <Explore learningBusy={creating} onLearnTopic={studyTopic} onOpenZhida={() => navigate('zhida')} onUnauthorized={recoverSession} />}

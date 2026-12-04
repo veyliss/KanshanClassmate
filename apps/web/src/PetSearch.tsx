@@ -1,16 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { APIError, ensureSession, errorMessage, getSessionRevision, restoreSession, sourceURL, subscribeSessionReset, type Source } from './api'
+import { desktopLearningDraftLimit, type DesktopLearningRequest } from './desktopLearning'
 import { exploreSearchLimit, readZhida, searchExplore, zhidaQuestionLimit } from './exploreApi'
 import { Icon } from './Icon'
+import { usePetReceiptSeen } from './usePetReceiptSeen'
 import { ZhidaAnswer } from './ZhidaAnswer'
 
 type Action = 'search' | 'ask'
 type Result = {
+  id: number
   action: Action
   query: string
   status: 'loading' | 'ready' | 'stopped' | 'error'
   sources?: Source[]
   answer?: string
+  unread?: boolean
+  userID?: string
   error?: string
 }
 
@@ -19,6 +24,11 @@ export function usePetSearch() {
   const [result, setResult] = useState<Result | null>(null)
   const [sessionExpired, setSessionExpired] = useState(false)
   const request = useRef<AbortController | null>(null)
+  const nextResultID = useRef(0)
+
+  const markRead = useCallback((id: number) => {
+    setResult(previous => previous?.id === id && previous.unread ? { ...previous, unread: false } : previous)
+  }, [])
 
   useEffect(() => {
     const unsubscribe = subscribeSessionReset(() => {
@@ -38,16 +48,16 @@ export function usePetSearch() {
     const { signal } = controller
     const revision = getSessionRevision()
     const current = () => request.current === controller && !signal.aborted && getSessionRevision() === revision
-    const pending: Result = { action, query, status: 'loading' }
+    const pending: Result = { id: ++nextResultID.current, action, query, status: 'loading' }
     request.current = controller
     setSessionExpired(false)
     setResult(pending)
     try {
-      await ensureSession()
+      const { user_id: userID } = await ensureSession()
       if (!current()) return
       if (action === 'search') {
         const sources = await searchExplore(query, signal)
-        if (current()) setResult({ ...pending, sources, status: 'ready' })
+        if (current()) setResult({ ...pending, sources, userID, status: 'ready' })
       } else {
         let answer = ''
         await readZhida(query, signal, delta => {
@@ -55,7 +65,7 @@ export function usePetSearch() {
           answer += delta
           setResult({ ...pending, answer })
         })
-        if (current()) setResult({ ...pending, answer, status: 'ready' })
+        if (current()) setResult({ ...pending, answer, userID, status: 'ready', unread: true })
       }
     } catch (cause) {
       if (!current()) return
@@ -74,12 +84,14 @@ export function usePetSearch() {
     setResult(previous => previous?.status === 'loading' ? { ...previous, status: 'stopped' } : previous)
   }
 
-  return { draft, setDraft, result, sessionExpired, run, stop }
+  return { draft, setDraft, result, sessionExpired, run, stop, markRead }
 }
 
-export function PetSearch({ search }: { search: ReturnType<typeof usePetSearch> }) {
+export function PetSearch({ search, onLearn }: { search: ReturnType<typeof usePetSearch>; onLearn?: (request: DesktopLearningRequest) => void }) {
   const input = useRef<HTMLInputElement>(null)
-  const { draft, setDraft, result, sessionExpired, run, stop } = search
+  const answer = useRef<HTMLDivElement>(null)
+  const [handoffError, setHandoffError] = useState<{ resultID: number; sourceID: string }>()
+  const { draft, setDraft, result, sessionExpired, run, stop, markRead } = search
   const query = draft.trim()
   const length = [...query].length
   const busy = result?.status === 'loading'
@@ -88,12 +100,26 @@ export function PetSearch({ search }: { search: ReturnType<typeof usePetSearch> 
   const searching = result?.action === 'search'
   const sources = result?.sources?.filter(item => sourceURL(item.url)) ?? []
 
-  useLayoutEffect(() => { input.current?.focus({ preventScroll: true }) }, [])
+  useLayoutEffect(() => {
+    if (!result) input.current?.focus({ preventScroll: true })
+  }, [])
+
+  usePetReceiptSeen(answer, result?.unread ? result.id : undefined, markRead)
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const submitter = (event.nativeEvent as SubmitEvent).submitter
     void run(submitter?.getAttribute('value') === 'ask' ? 'ask' : 'search', query)
+  }
+
+  function takeToLearning(source?: Source) {
+    if (result?.status !== 'ready' || !result.userID) return
+    const text = source ? `${result.query}\n\n一起看看这篇资料\n${source.title}\n${source.url}` : result.query
+    if (source && text.length > desktopLearningDraftLimit) {
+      setHandoffError({ resultID: result.id, sourceID: source.id })
+      return
+    }
+    onLearn?.({ kind: 'draft', userID: result.userID, text })
   }
 
   return <div className="pet-search">
@@ -116,17 +142,23 @@ export function PetSearch({ search }: { search: ReturnType<typeof usePetSearch> 
       </p>}
     </form>
     {sessionExpired && <p className="pet-search-error" role="alert">学习会话已过期。请重新输入关键词或问题后再试。</p>}
-    {result && <section className="pet-search-result" aria-label={searching ? '知乎搜索结果' : '知乎直答回答'} aria-busy={busy}>
+    {result && <section className="pet-search-result" aria-label={searching ? '知乎搜索结果' : '知乎直答回答'} aria-busy={busy} tabIndex={-1}>
       {result.query !== query && <p className="pet-search-query">{result.query}</p>}
       {sources.length > 0 && <ul className="pet-search-sources">
         {sources.map(source => <li key={source.id}>
           <a href={source.url} target="_blank" rel="noopener noreferrer" data-learning-source>{source.title}</a>
           {source.excerpt && <p>{source.excerpt}</p>}
+          {onLearn && <button className="pet-take-to-learning" type="button" onClick={() => takeToLearning(source)}
+            aria-label={`把「${source.title}」带到学习空间`}>带到学习空间</button>}
+          {handoffError?.resultID === result.id && handoffError.sourceID === source.id &&
+            <div className="pet-search-error" role="alert">这篇资料的标题或链接太长。可以打开原文，再复制想学的部分。</div>}
         </li>)}
       </ul>}
       {result.answer?.trim() && <>
         <p className="pet-search-attribution">由知乎直答生成</p>
-        <ZhidaAnswer text={result.answer} />
+        <ZhidaAnswer ref={answer} text={result.answer} />
+        {onLearn && result.status === 'ready' && <button className="pet-take-to-learning" type="button"
+          onClick={() => takeToLearning()}>带到学习空间</button>}
       </>}
       {busy && <p className="pet-search-note" role="status">{searching ? '正在搜索知乎…' : '知乎直答正在回答…'}</p>}
       {result.status === 'ready' && searching && !sources.length && <p className="pet-search-note" role="status">没有找到相关资料，换个关键词试试。</p>}

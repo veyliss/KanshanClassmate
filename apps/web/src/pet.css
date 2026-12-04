@@ -54,7 +54,7 @@ html.pet-window, .pet-window body, .pet-window #root {
 }
 .pet-caption svg { margin-right: 4px; color: var(--accent); }
 .pet-caption[data-focus] { font-variant-numeric: tabular-nums; }
-.pet-caption[data-focus="done"] { background: #eaf2e7; }
+.pet-caption[data-focus="done"], .pet-caption[data-receipt] { background: #eaf2e7; }
 .desk-pet[data-placement="left"] .pet-caption::after { top: calc(50% - 4px); right: -4px; transform: rotate(45deg); }
 .desk-pet[data-placement="right"] .pet-caption::after { top: calc(50% - 4px); left: -4px; transform: rotate(225deg); }
 .desk-pet[data-placement="above"] .pet-caption::after { bottom: -4px; left: calc(50% - 4px); transform: rotate(135deg); }
@@ -91,6 +91,13 @@ html.pet-window, .pet-window body, .pet-window #root {
 .desk-pet .pet-actions button:hover:enabled { background: #e7efe3; }
 .desk-pet .pet-actions .pet-open { flex-grow: 1.25; background: var(--accent); color: white; border-color: var(--accent); }
 .desk-pet .pet-actions .pet-open:hover:enabled { background: #194e40; }
+.pet-study-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 7px; margin-top: 7px; }
+.desk-pet .pet-study-tools button {
+  display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 32px; padding: 4px 6px;
+  border: 1px solid #c8d5c5; border-radius: 8px; background: #f7f9f3; color: var(--ink); font-size: 11px;
+}
+.pet-study-tools svg { flex-shrink: 0; color: var(--accent); }
+.pet-study-tools small { margin-left: auto; color: var(--muted); font-size: 10px; }
 .pet-settings {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 11px; padding-top: 9px;
   border-top: 1px solid #d2ddce;
@@ -153,6 +160,10 @@ html.pet-window, .pet-window body, .pet-window #root {
 .pet-search-query, .pet-search-attribution { color: var(--accent); font-size: 11px; font-weight: 650; }
 .pet-search-note { color: var(--muted); font-size: 11px; }
 .pet-search-error { color: #8b3d34; font-size: 12px; overflow-wrap: anywhere; }
+.desk-pet .pet-take-to-learning {
+  display: block; min-height: 26px; margin-top: 4px; padding: 2px 4px; border: 0;
+  background: transparent; color: var(--accent); font-size: 11px; text-decoration: underline; text-underline-offset: 2px;
+}
 
 .pet-play, .pet-feature { display: grid; min-width: 0; gap: 10px; }
 .pet-play-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(69px, 1fr)); gap: 6px; }
