@@ -18,13 +18,25 @@ export type NoteQuote = {
   citations: NoteCitation[]
 }
 
+export type NoteLocation = { rootID: string; nodeID: string; excerptID?: string }
+
 type Carry = { kind: 'branch'; id?: string; title: string; text: string; initial?: [number, number]; citations: NoteCitation[] }
 type Selection = NoteQuote | Carry
 
+function citationNumbers(content: string) {
+  return [...new Set([...content.matchAll(/(?<![\w\x60])\[(\d+)\](?![(:\x60])/g)].map(match => Number(match[1])))]
+}
+
 function suggestedCitations(content: string, citations: NoteCitation[]) {
-  const matching = new Set([...content.matchAll(/\[(\d+)\]/g)].map(match => Number(match[1])))
-  const cited = citations.filter(citation => matching.has(citation.number))
+  const matching = citationNumbers(content)
+  const cited = citations.filter(citation => matching.includes(citation.number))
   return (cited.length ? cited : citations).map(citation => citation.number)
+}
+
+function MissingCitations({ content, kept }: { content: string; kept: number[] }) {
+  const missing = citationNumbers(content).filter(number => !kept.includes(number))
+  if (!missing.length) return null
+  return <p className="learning-note-muted">摘录未附带 {missing.map(number => `[${number}]`).join('、')} 的参考资料。</p>
 }
 
 function SelectExcerpt({ selection, busy, error, onCancel, onConfirm }: {
@@ -75,6 +87,7 @@ function SelectExcerpt({ selection, busy, error, onCancel, onConfirm }: {
           setChosen(event.target.checked ? [...included, number] : included.filter(value => value !== number))
         }} /><span>[{number}] {source.title}</span></label>)}
     </fieldset>}
+    <MissingCitations content={text} kept={included} />
     {error && <p className="learning-note-error" role="alert">{error}</p>}
     <div className="learning-note-actions">
       <button type="button" disabled={busy} onClick={onCancel}>取消</button>
@@ -84,27 +97,36 @@ function SelectExcerpt({ selection, busy, error, onCancel, onConfirm }: {
   </div>
 }
 
-export function LearningNotes({ userID, goalID, nodeID, title, branch, request, onEdit, onDismiss, onUnauthorized, onOrigin }: {
+export function LearningNotes({ userID, goalID, nodeID, title, branch, request, focusExcerptID, onEdit, onDismiss, onUnauthorized, onOrigin, onOpenNote }: {
   userID: string
   goalID: string
   nodeID: string
   title: string
   branch: boolean
   request?: true | NoteQuote
+  focusExcerptID?: string
   onEdit: () => void
   onDismiss: () => void
   onUnauthorized: (cause: unknown) => Promise<void>
   onOrigin: (origin: NoteOrigin, card?: boolean) => void
+  onOpenNote: (location: NoteLocation) => void
 }) {
   const path = `/goals/${encodeURIComponent(goalID)}/steps/${encodeURIComponent(nodeID)}/note`
-  const editor = useLearningNote(path, studyStorageKey(userID, `note.${goalID}.${nodeID}`), !!request, onUnauthorized)
+  const [sending, setSending] = useState(false)
+  const editor = useLearningNote(path, studyStorageKey(userID, `note.${goalID}.${nodeID}`), !!request, onUnauthorized, sending)
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLTextAreaElement>(null)
+  const noteTitle = useRef<HTMLHeadingElement>(null)
+  const excerptsTitle = useRef<HTMLHeadingElement>(null)
+  const cancelRemove = useRef<HTMLButtonElement>(null)
+  const handledFocus = useRef<string | undefined>(undefined)
   const mutation = useRef<AbortController | null>(null)
   const heading = useId()
   const [preview, setPreview] = useState(false)
   const [carry, setCarry] = useState<Carry>()
-  const [sending, setSending] = useState(false)
+  const [carried, setCarried] = useState<NoteExcerpt>()
+  const [removing, setRemoving] = useState<string>()
+  const [missingFocus, setMissingFocus] = useState(false)
   const [actionError, setActionError] = useState('')
   const [feedback, setFeedback] = useState('')
   const selection = carry ?? (request === true ? undefined : request)
@@ -120,11 +142,32 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
 
   useEffect(() => () => mutation.current?.abort(), [])
 
+  useEffect(() => {
+    if (!request || !ready || !focusExcerptID || handledFocus.current === focusExcerptID) return
+    handledFocus.current = focusExcerptID
+    const item = dialog.current?.querySelector<HTMLElement>(`[data-excerpt-id="${CSS.escape(focusExcerptID)}"]`)
+    if (item) {
+      item.scrollIntoView({ block: 'center' })
+      item.focus({ preventScroll: true })
+    } else {
+      setMissingFocus(true)
+      noteTitle.current?.focus({ preventScroll: true })
+    }
+  }, [request, ready, focusExcerptID])
+
+  useEffect(() => {
+    if (removing) cancelRemove.current?.focus({ preventScroll: true })
+  }, [removing])
+
   function dismiss() {
     if (sending) return
     if (!editor.saving && !editor.conflict && !editor.saveError && !editor.loadError && !editor.loading) void editor.save()
     dialog.current?.close()
     setCarry(undefined)
+    setCarried(undefined)
+    setRemoving(undefined)
+    setMissingFocus(false)
+    handledFocus.current = undefined
     setActionError('')
     setFeedback('')
     setPreview(false)
@@ -143,38 +186,22 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
       ? [field.selectionStart, field.selectionEnd] : undefined
     setActionError('')
     setFeedback('')
+    setCarried(undefined)
+    setRemoving(undefined)
     setCarry({ kind: 'branch', id: item?.id, title, text: item?.text ?? content,
       initial: item ? undefined : range, citations: item?.citations ?? [] })
   }
 
-  async function confirm(text: string, numbers: number[]) {
-    if (!selection || mutation.current) return
+  async function mutate(operation: (signal: AbortSignal, current: () => boolean) => Promise<void>) {
+    if (mutation.current) return
     const session = getSessionRevision()
     const controller = new AbortController()
     mutation.current = controller
     const current = () => !controller.signal.aborted && session === getSessionRevision()
-    const transfer = selection.kind === 'branch'
     setSending(true)
     setActionError('')
     try {
-      if (selection.kind === 'branch' && !selection.id && !(await editor.save())) {
-        if (current()) setActionError('请先解决正文的保存问题，再带回阶段笔记。')
-        return
-      }
-      if (!current()) return
-      const payload = selection.kind === 'branch' ? { excerpt_id: selection.id } : { kind: selection.kind, id: selection.id }
-      const saved = await api<NoteExcerpt>(path + (transfer ? '/carry' : '/excerpts'), {
-        method: 'POST', signal: controller.signal, body: JSON.stringify({ ...payload, text, citation_numbers: numbers }),
-      })
-      if (!current()) return
-      if (transfer) {
-        setCarry(undefined)
-        setFeedback('已加入所属阶段的笔记。')
-      } else {
-        editor.addExcerpt(saved)
-        setFeedback('摘录已保存。')
-        onEdit()
-      }
+      await operation(controller.signal, current)
     } catch (cause) {
       if (current()) {
         try { await onUnauthorized(cause) } catch (failure) { if (current()) setActionError(errorMessage(failure)) }
@@ -185,7 +212,62 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
     }
   }
 
+  async function confirm(text: string, numbers: number[]) {
+    if (!selection) return
+    await mutate(async (signal, current) => {
+      if (selection.kind === 'branch' && !selection.id && !(await editor.save())) {
+        if (current()) setActionError('请先解决正文的保存问题，再带回阶段笔记。')
+        return
+      }
+      if (!current()) return
+      const transfer = selection.kind === 'branch'
+      const payload = selection.kind === 'branch' ? { excerpt_id: selection.id } : { kind: selection.kind, id: selection.id }
+      const saved = await api<NoteExcerpt>(path + (transfer ? '/carry' : '/excerpts'), {
+        method: 'POST', signal, body: JSON.stringify({ ...payload, text, citation_numbers: numbers }),
+      })
+      if (!current()) return
+      if (transfer) {
+        setCarry(undefined)
+        setCarried(saved)
+        setFeedback('已加入所属阶段的笔记。')
+      } else {
+        editor.addExcerpt(saved)
+        setFeedback('摘录已保存。')
+        onEdit()
+      }
+    })
+  }
+
+  function cancelRemoval() {
+    const id = removing
+    setRemoving(undefined)
+    setActionError('')
+    if (id) requestAnimationFrame(() => dialog.current?.querySelector<HTMLButtonElement>(
+      `[data-excerpt-id="${CSS.escape(id)}"] [data-remove-excerpt]`)?.focus({ preventScroll: true }))
+  }
+
+  async function removeExcerpt(id: string) {
+    if (editor.saving) return
+    await mutate(async (signal, current) => {
+      await api(path + '/excerpts/' + encodeURIComponent(id), { method: 'DELETE', signal })
+      if (!current()) return
+      editor.removeExcerpt(id)
+      setRemoving(undefined)
+      setCarried(undefined)
+      setFeedback('摘录已移除。')
+      requestAnimationFrame(() => (excerptsTitle.current ?? noteTitle.current)?.focus({ preventScroll: true }))
+    })
+  }
+
+  function openCarriedExcerpt() {
+    const rootID = carried?.origin.root_id
+    if (sending || !rootID || !carried) return
+    dismiss()
+    onOpenNote({ rootID, nodeID: rootID, excerptID: carried.id })
+  }
+
   function visit(origin: NoteOrigin, card = false) {
+    if (sending) return
     dismiss()
     onOrigin(origin, card)
   }
@@ -194,10 +276,16 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
     : editor.draft ? '有未保存修改' : editor.note ? '已保存' : ''
 
   return <dialog className="learning-note" ref={dialog} aria-labelledby={heading}
-    onCancel={event => { event.preventDefault(); if (!sending) selection ? cancelSelection() : dismiss() }}
+    onCancel={event => {
+      event.preventDefault()
+      if (sending) return
+      if (selection) cancelSelection()
+      else if (removing) cancelRemoval()
+      else dismiss()
+    }}
     onClick={event => { if (event.target === dialog.current) dismiss() }}>
     <header className="learning-note-heading">
-      <div><h2 id={heading}>{selection ? selection.kind === 'branch' ? '带回主线' : '摘到笔记' : branch ? '分支笔记' : '阶段笔记'}</h2>
+      <div><h2 ref={noteTitle} id={heading} tabIndex={-1}>{selection ? selection.kind === 'branch' ? '带回主线' : '摘到笔记' : branch ? '分支笔记' : '阶段笔记'}</h2>
         <p>{title}</p></div>
       <button type="button" className="learning-note-close" aria-label="关闭学习笔记" disabled={sending}
         onClick={dismiss} autoFocus><Icon name="x" size={19} /></button>
@@ -211,6 +299,7 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
         <SelectExcerpt key={`${selection.kind}.${selection.id ?? 'body'}`} selection={selection} busy={sending} error={actionError}
           onConfirm={confirm} onCancel={cancelSelection} />}
       {!selection && (ready || localDraft) && <>
+          {missingFocus && <p className="learning-note-muted" role="status">这条摘录已不在笔记中，可以继续查看笔记。</p>}
           <div className="learning-note-row learning-note-editor-bar">
             <div className="learning-note-switch" role="group" aria-label="笔记视图">
               <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
@@ -243,19 +332,34 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
               onClick={() => selectForCarry()}>带回主线</button>}
             {length >= noteLimit && <span className="learning-note-muted">正文已达 {noteLimit} 字</span>}
           </div>}
-          {feedback && <p role="status" className="learning-note-feedback">{feedback}</p>}
+          {feedback && <div className="learning-note-row learning-note-feedback">
+            <span role="status">{feedback}</span>
+            {carried && <button type="button" className="learning-note-link" disabled={sending} onClick={openCarriedExcerpt}>查看阶段笔记</button>}
+          </div>}
           {ready && editor.note && editor.note.excerpts.length > 0 && <section className="learning-note-excerpts" aria-label="笔记摘录">
-            <h3>摘录</h3>
-            <ol>{editor.note.excerpts.map(item => <li key={item.id}>
+            <h3 ref={excerptsTitle} tabIndex={-1}>摘录</h3>
+            <ol>{editor.note.excerpts.map(item => <li key={item.id} tabIndex={-1} data-excerpt-id={item.id}>
               <p className="learning-note-origin">{item.origin.kind === 'branch' ? '来自分支 · ' : ''}{item.origin.title}</p>
               <Markdown content={item.text} allowImages={false} />
               <Sources sources={item.citations.map(value => value.source)} numbers={item.citations.map(value => value.number)} />
+              <MissingCitations content={item.text} kept={item.citations.map(value => value.number)} />
               <div className="learning-note-excerpt-links">
-                {item.origin.kind === 'branch' && <button type="button" className="learning-note-link" onClick={() => visit(item.origin)}>打开来源分支</button>}
+                {item.origin.kind === 'branch' && <button type="button" className="learning-note-link" onClick={() => visit(item.origin)}>查看来源分支笔记</button>}
                 {item.origin.card_id && <button type="button" className="learning-note-link" onClick={() => visit(item.origin, true)}>查看原卡片</button>}
                 {item.origin.message_id && <button type="button" className="learning-note-link" onClick={() => visit(item.origin)}>定位原消息</button>}
-                {branch && <button type="button" className="learning-note-link" onClick={() => selectForCarry(item)}>带回主线</button>}
+                {branch && <button type="button" className="learning-note-link" disabled={sending} onClick={() => selectForCarry(item)}>带回主线</button>}
+                {removing !== item.id && <button type="button" className="learning-note-link learning-note-remove" data-remove-excerpt
+                  disabled={sending || editor.saving} onClick={() => { setRemoving(item.id); setActionError('') }}>移除摘录</button>}
               </div>
+              {removing === item.id && <div className="learning-note-remove-confirm" role="group" aria-label="确认移除摘录">
+                <p>从这份笔记移除这条摘录？</p>
+                {actionError && <p className="learning-note-error" role="alert">{actionError}</p>}
+                <div className="learning-note-actions">
+                  <button type="button" ref={cancelRemove} disabled={sending} onClick={cancelRemoval}>取消</button>
+                  <button type="button" className="learning-note-remove" disabled={sending || editor.saving}
+                    onClick={() => void removeExcerpt(item.id)}>{sending ? '正在移除…' : '确认移除'}</button>
+                </div>
+              </div>}
             </li>)}</ol>
           </section>}
         </>}

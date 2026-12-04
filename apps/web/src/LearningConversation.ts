@@ -128,8 +128,8 @@ export class LearningConversation {
           if (companionStates.has(state)) updateAssistant(item => ({ ...item, companion_state: state }), { companionState: state })
         }
         if (event === 'sources') {
-          const { sources } = value as { sources: Source[] }
-          updateAssistant(item => ({ ...item, sources }), { emptySourcesFor: sources.length ? null : requestID })
+          const { sources, source_status } = value as { sources: Source[]; source_status?: Message['source_status'] }
+          updateAssistant(item => ({ ...item, sources, source_status }), { emptySourcesFor: sources.length || source_status ? null : requestID })
         }
         if (event === 'done') {
           const final = (value as { message: Message }).message

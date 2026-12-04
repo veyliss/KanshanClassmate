@@ -35,6 +35,7 @@ import { restoredReviewID } from './reviewTask'
 import { companionDisplayState, useCompanion, type CompanionSettings } from './useCompanion'
 import { CompanionGreeting } from './CompanionGreeting'
 import { CompanionPreferences } from './CompanionPreferences'
+import type { NoteLocation } from './LearningNotes'
 
 const pendingKey = 'kanshan.pending-goal'
 const Learn = lazy(async () => ({ default: (await import('./Learn')).Learn }))
@@ -75,6 +76,7 @@ export function App() {
   const [selectedBranchID, setSelectedBranchID] = useState(() => savedSelection('branchID'))
   const [branchResult, setBranchResult] = useState<BranchResult | null>(null)
   const [focusMessageID, setFocusMessageID] = useState<string>()
+  const [noteLocation, setNoteLocation] = useState<NoteLocation>()
   const [historicalLesson, setHistoricalLesson] = useState<HistoricalLesson | null>(null)
   const [reviewID, setReviewID] = useState(() => restoredReviewID(history.state, viewFromURL()))
   const [title, setTitle] = useState(() => readPending()?.title || '')
@@ -170,6 +172,7 @@ export function App() {
     setSelectedBranchID(null)
     setBranchResult(null)
     setFocusMessageID(undefined)
+    setNoteLocation(undefined)
     setHistoricalLesson(null)
     setTitle('')
     setNewGoalOpen(false)
@@ -208,6 +211,7 @@ export function App() {
       setSelectedVersion(savedPathVersion())
       setSelectedBranchID(savedSelection('branchID'))
       setFocusMessageID(undefined)
+      setNoteLocation(undefined)
       setHistoricalLesson(null)
       showView(viewFromURL())
       setReviewID(review)
@@ -466,6 +470,7 @@ export function App() {
     setSelectedVersion(null)
     setSelectedBranchID(null)
     setFocusMessageID(undefined)
+    setNoteLocation(undefined)
     setHistoricalLesson(null)
     setReviewID(null)
     setPromptRequest(undefined)
@@ -508,6 +513,14 @@ export function App() {
     const path = historicalPath?.steps.some(item => item.id === origin.root_id) ? historicalPath : undefined
     const destination = origin.node_id === origin.root_id ? undefined : origin.node_id
     openLesson(goal.id, origin.root_id, undefined, path, destination, origin.message_id)
+  }
+
+  function openNote(location: NoteLocation) {
+    if (!goal) return
+    const path = historicalPath?.steps.some(item => item.id === location.rootID) ? historicalPath : undefined
+    const branchID = location.nodeID === location.rootID ? undefined : location.nodeID
+    openLesson(goal.id, location.rootID, undefined, path, branchID)
+    setNoteLocation(location)
   }
 
   function openCreatedBranch(location: BranchLocation) {
@@ -816,6 +829,7 @@ export function App() {
                 goal={lessonGoal} step={step} branch={branch} focusMessageID={focusMessageID}
                 onOpenBranch={id => openLesson(lessonGoal.id, step.id, undefined, historicalPath, id)}
                 onOpenAncestor={openBranchAncestor} onBranchCreated={openCreatedBranch} onOpenNoteOrigin={openNoteOrigin}
+                noteLocation={noteLocation} onOpenNote={openNote} onNoteLocationHandled={() => setNoteLocation(undefined)}
                 onState={onLessonState} onUnauthorized={recoverSession}
                 historicalVersion={historicalPath?.version} retired={!!historicalPath && !activeStage}
                 completed={step.completed || !!activeStage?.completed} completing={completing} onComplete={() => void completeStep()}

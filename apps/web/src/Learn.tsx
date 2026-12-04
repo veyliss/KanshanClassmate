@@ -14,7 +14,7 @@ import { captureReadingPosition, conversationScrollState, restoreReadingPosition
 import { parseArrowFlow } from './lessonFlow'
 import { BranchNavigator, BranchTrail } from './LearningBranches'
 import { saveRecentBranch, studyStorageKey } from './recentLessons'
-import { LearningNotes, type NoteQuote } from './LearningNotes'
+import { LearningNotes, type NoteLocation, type NoteQuote } from './LearningNotes'
 import './learn.css'
 
 type Props = {
@@ -33,6 +33,9 @@ type Props = {
   onOpenAncestor: (id: string, sourceID?: string) => void
   onBranchCreated: (branch: BranchLocation) => void
   onOpenNoteOrigin: (origin: NoteOrigin) => void
+  noteLocation?: NoteLocation
+  onOpenNote: (location: NoteLocation) => void
+  onNoteLocationHandled: () => void
   onState: (state: CompanionState) => void
   onUnauthorized: (cause: unknown) => Promise<void>
   completing: boolean
@@ -78,6 +81,7 @@ export function Learn({
   conversationSession, readingPositions, onOpenPartner, headerLeading, goalContext, onOpenPath, focusVersion, goal, step, onState,
   onUnauthorized, completing, completed, onComplete, nextStage, promptRequest, reviewID, onExitReview, onRestCommitted,
   historicalVersion, retired, branch, focusMessageID, onOpenBranch, onOpenAncestor, onBranchCreated, onOpenNoteOrigin,
+  noteLocation, onOpenNote, onNoteLocationHandled,
 }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
   const { messages, loading, activeRequest, recovering, error, errorStepID, emptySourcesFor, companionState } =
@@ -99,7 +103,8 @@ export function Learn({
   const [children, setChildren] = useState<{ parent: string; items: Branch[] }>()
   const [branchError, setBranchError] = useState('')
   const [openingBranch, setOpeningBranch] = useState(false)
-  const [notePanel, setNotePanel] = useState<{ scope: string; request: true | NoteQuote }>()
+  const [notePanel, setNotePanel] = useState<{ scope: string; request: true | NoteQuote; excerptID?: string }>()
+  const activeNotePanel = notePanel?.scope === readingScope ? notePanel : undefined
   const branchRequest = useRef<AbortController | null>(null)
   const branchAttempt = useRef<{ signature: string; key: string } | null>(null)
   const lastFocus = useRef<string | undefined>(undefined)
@@ -116,6 +121,12 @@ export function Learn({
   const focusHandled = useRef(window.kanshanDesktop ? -1 : 0)
 
   useEffect(() => { void conversationSession.load() }, [conversationSession])
+
+  useEffect(() => {
+    if (noteLocation?.nodeID !== nodeID) return
+    setNotePanel({ scope: readingScope, request: true, excerptID: noteLocation.excerptID })
+    onNoteLocationHandled()
+  }, [noteLocation, nodeID, readingScope, onNoteLocationHandled])
 
   useEffect(() => {
     if (companionState) onState(companionState)
@@ -387,6 +398,10 @@ export function Learn({
       return
     }
     knowledge.close()
+    if (origin.kind === 'branch' && origin.root_id && origin.node_id) {
+      onOpenNote({ rootID: origin.root_id, nodeID: origin.node_id, excerptID: origin.excerpt_id })
+      return
+    }
     if (!origin.node_id || origin.node_id === nodeID) {
       if (!origin.node_id && !branch) filterConversation(true)
       const messageID = origin.message_id
@@ -534,6 +549,7 @@ export function Learn({
                         <div className="learning-space-message-tools">
                           <ReplySignature onOpen={onOpenPartner} />
                           <Sources sources={message.sources} />
+                          {message.source_status === 'unavailable' && <span className="learning-space-source-status">本轮知乎参考资料暂不可用</span>}
                           {message.request_id === emptySourcesFor && !message.sources.length && <span>这次检索暂无可用参考资料</span>}
                           {message.content && message.status !== 'streaming' && <CopyButton label="复制回复" getText={() => message.content} />}
                           {message.status === 'completed' && message.content.trim() &&
@@ -594,8 +610,9 @@ export function Learn({
         openNotes({ kind: 'card', id: card.id, title: card.title, text: card.content,
           citations: card.sources.map((source, index) => ({ number: index + 1, source })) })} />
       <LearningNotes key={`note.${readingScope}`} userID={readingPositions.userID} goalID={goal.id} nodeID={nodeID}
-        title={branch?.title ?? stage} branch={!!branch} request={notePanel?.scope === readingScope ? notePanel.request : undefined}
-        onEdit={() => openNotes()} onDismiss={() => setNotePanel(undefined)} onUnauthorized={onUnauthorized} onOrigin={visitNoteOrigin} />
+        title={branch?.title ?? stage} branch={!!branch} request={activeNotePanel?.request} focusExcerptID={activeNotePanel?.excerptID}
+        onEdit={() => openNotes()} onDismiss={() => setNotePanel(undefined)} onUnauthorized={onUnauthorized}
+        onOrigin={visitNoteOrigin} onOpenNote={onOpenNote} />
     </section>
   )
 }

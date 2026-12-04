@@ -80,6 +80,7 @@
 .learning-note-excerpts h3 { margin: 0 0 10px; font-size: 1rem; }
 .learning-note-excerpts > ol { display: grid; gap: 15px; list-style: none; margin: 0; padding: 0; }
 .learning-note-excerpts > ol > li { padding-left: 11px; border-left: 2px solid #aec5b4; min-width: 0; overflow-wrap: anywhere; }
+.learning-note-excerpts > ol > li:focus { border-color: var(--chat-accent); background: #e7efe7; outline: 2px solid var(--chat-accent); outline-offset: 3px; }
 .learning-note-excerpts .learning-space-markdown { font-size: .94rem; }
 .learning-note-excerpt-links { justify-content: flex-start; }
 .learning-space .learning-note-link {
@@ -89,6 +90,9 @@
 }
 .learning-space .learning-note-link:disabled { opacity: .55; }
 .learning-space .learning-note-link:hover:enabled { background: #e7efe7; }
+.learning-space .learning-note-remove { color: #794621; }
+.learning-note-remove-confirm { margin-top: 6px; padding: 8px 11px; border-left: 2px solid #c8a68d; background: #fbf3e9; }
+.learning-note-remove-confirm > p { margin: 0; font-size: .84rem; }
 @media (max-width: 560px) {
   .learning-note { width: calc(100vw - 16px); max-height: calc(100dvh - 20px); border-radius: 12px; }
 }

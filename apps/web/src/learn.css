@@ -155,6 +155,7 @@
 .learning-space-message-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 3px 14px; color: var(--chat-muted); font-size: .76rem; }
 .learning-space-message-tools:not(:empty) { margin-top: 8px; }
 .learning-space-message-tools > span { align-self: center; }
+.learning-space-source-status { color: #794621; }
 .learning-space-message-tools > .learning-space-copy { padding-inline: 3px; }
 .learning-space-follow-ups { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .learning-space .learning-space-follow-ups button {

@@ -11,7 +11,7 @@ function readDraft(key: string): NoteEdit | null {
   return null
 }
 
-export function useLearningNote(path: string, draftKey: string, open: boolean, onUnauthorized: Unauthorized) {
+export function useLearningNote(path: string, draftKey: string, open: boolean, onUnauthorized: Unauthorized, mutating: boolean) {
   const [draft, setDraft] = useState(() => readDraft(draftKey))
   const draftRef = useRef(draft)
   const [note, setNote] = useState<LearningNote>()
@@ -107,10 +107,10 @@ export function useLearningNote(path: string, draftKey: string, open: boolean, o
 
   const conflict = !!(draft && note && draft.revision !== note.revision && draft.content !== note.content)
   useEffect(() => {
-    if (!draft || !note || conflict || loading || loadError || saving || saveError) return
+    if (!draft || !note || conflict || loading || loadError || saving || saveError || mutating) return
     const timer = window.setTimeout(() => { void save() }, 650)
     return () => window.clearTimeout(timer)
-  }, [draft, note, conflict, loading, loadError, saving, saveError, save])
+  }, [draft, note, conflict, loading, loadError, saving, saveError, save, mutating])
 
   function change(content: string) {
     const revision = draftRef.current?.revision ?? note?.revision
@@ -128,6 +128,10 @@ export function useLearningNote(path: string, draftKey: string, open: boolean, o
       ? { ...previous, excerpts: [...previous.excerpts, excerpt] } : previous)
   }
 
-  return { note, draft, loading, saving, conflict, loadError, saveError, draftAvailable, change, refresh, save, addExcerpt,
+  function removeExcerpt(id: string) {
+    setNote(previous => previous && { ...previous, excerpts: previous.excerpts.filter(item => item.id !== id) })
+  }
+
+  return { note, draft, loading, saving, conflict, loadError, saveError, draftAvailable, change, refresh, save, addExcerpt, removeExcerpt,
     adoptLatestRevision, discardDraft: () => writeDraft(null) }
 }
