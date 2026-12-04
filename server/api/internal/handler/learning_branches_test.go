@@ -69,7 +69,8 @@ func TestLearningBranchesAndMilestoneExtension(t *testing.T) {
 	callLearning(t, f.router, "POST", branches(branch.ID), f.owner, sourceBody, "wrong-parent", 404)
 	child := payload[repository.BranchLocation](t, callLearning(t, f.router, "POST", branches(branch.ID), f.owner, `{"question":"内存模型如何定义同步？"}`, "child", 201))
 	sibling := payload[repository.BranchLocation](t, callLearning(t, f.router, "POST", branches(root), f.owner, `{"question":"多个发送方如何关闭通道？"}`, "sibling", 201))
-	if len(child.Ancestors) != 2 || child.Ancestors[0].ID != root || child.Ancestors[1].ID != branch.ID {
+	if len(child.Ancestors) != 2 || child.Ancestors[0].ID != root || child.Ancestors[1].ID != branch.ID ||
+		child.Ancestors[1].SourceID != main.UserMessageID {
 		t.Fatalf("nested branch: %+v", child)
 	}
 	callLearning(t, f.router, "GET", path+"/branches/"+child.ID, f.other, "", "", 404)

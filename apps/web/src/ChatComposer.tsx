@@ -37,6 +37,7 @@ export function ChatComposer({
   onOpenBranch, openingBranch,
 }: Props) {
   const [open, setOpen] = useState(false)
+  const [branchMode, setBranchMode] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
 
@@ -66,8 +67,27 @@ export function ChatComposer({
     return () => document.removeEventListener('pointerdown', closeOnOutside)
   }, [open])
 
+  function submitQuestion() {
+    if (!draft.trim() || loading || streaming || openingBranch) return
+    if (branchMode) onOpenBranch()
+    else onSend()
+  }
+
+  function startBranch() {
+    setBranchMode(true)
+    if (draft.trim()) onOpenBranch()
+    else inputRef.current?.focus({ preventScroll: true })
+  }
+
   return (
-    <form className="learning-space-composer" onSubmit={event => { event.preventDefault(); onSend() }}>
+    <form className="learning-space-composer" onSubmit={event => { event.preventDefault(); submitQuestion() }}>
+      <div className="branch-composer-tools">
+        {branchMode ? <><span role="status">分支提问</span><button type="button" className="text-button" disabled={openingBranch}
+            onClick={() => { setBranchMode(false); inputRef.current?.focus({ preventScroll: true }) }}>取消</button></>
+          : <button type="button" className="text-button branch-composer-start" disabled={loading || streaming || openingBranch} onClick={startBranch}>
+            <Icon name="route" size={15} />开个分支
+          </button>}
+      </div>
       {replyReference && <div className="learning-space-reply-reference">
         <Icon name="chat" size={14} /><span title={replyReference}>{replyReference}</span>
         <button type="button" aria-label="移除回复引用" onClick={onRemoveReference}><Icon name="x" size={14} /></button>
@@ -95,18 +115,15 @@ export function ChatComposer({
                 onPrefill(prompt.text)
               }}><Icon name={prompt.icon} size={16} />{prompt.label}</button>
             ))}
-            <button type="button" disabled={!draft.trim() || streaming || openingBranch} onClick={() => { setOpen(false); onOpenBranch() }}>
-              <Icon name="route" size={16} />开个分支
-            </button>
           </div>
         </div>
-        <label className="visually-hidden" htmlFor="message">向看山提问</label>
+        <label className="visually-hidden" htmlFor="message">{branchMode ? '要深入的分支问题' : '向看山提问'}</label>
         <textarea ref={inputRef} id="message" value={draft} onChange={event => onChange(event.target.value)}
-          disabled={loading} placeholder="向看山提问…" rows={1} maxLength={8000}
+          disabled={loading} placeholder={branchMode ? '想深入了解什么？' : '向看山提问…'} rows={1} maxLength={8000}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault()
-              if (!streaming && !openingBranch) onSend()
+              submitQuestion()
             }
           }}
         />
@@ -116,8 +133,9 @@ export function ChatComposer({
             <span aria-hidden="true" />
           </button>
         ) : (
-          <button type="submit" className="learning-space-send" aria-label="发送" title="发送" disabled={!draft.trim() || loading || openingBranch}>
-            <Icon name="arrowUp" size={21} />
+          <button type="submit" className={`learning-space-send${branchMode ? ' branch-composer-submit' : ''}`}
+            aria-label={branchMode ? '创建分支' : '发送'} title={branchMode ? '创建分支' : '发送'} disabled={!draft.trim() || loading || openingBranch}>
+            {branchMode ? '创建分支' : <Icon name="arrowUp" size={21} />}
           </button>
         )}
       </div>

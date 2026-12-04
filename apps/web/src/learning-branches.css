@@ -1,15 +1,19 @@
 .learning-branches { color: var(--muted); min-width: 0; font-size: .84rem; margin-top: 6px; }
-.learning-branches summary, .branch-trail summary, .branch-message-menu summary {
+.learning-branches summary, .branch-trail summary {
   display: flex; align-items: center; gap: 5px; width: fit-content; cursor: pointer; list-style: none;
   color: var(--accent); min-height: 32px;
 }
-.learning-branches summary::-webkit-details-marker, .branch-trail summary::-webkit-details-marker, .branch-message-menu summary::-webkit-details-marker { display: none; }
-.learning-branches summary:focus-visible, .branch-trail summary:focus-visible, .branch-message-menu summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.learning-branches summary::-webkit-details-marker, .branch-trail summary::-webkit-details-marker { display: none; }
+.learning-branches summary:focus-visible, .branch-trail summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .learning-branches[open] > summary svg { transform: rotate(180deg); }
-.learning-branches > ul { padding: 0 0 0 13px; margin: 0 0 0 3px; border-inline-start: 1px solid var(--line); list-style: none; }
-.learning-branches[data-deep="true"] > ul { padding-inline-start: 0; margin-inline-start: 0; border-inline-start: 0; }
-.learning-branches li { min-width: 0; }
-.learning-branches .branch-question { display: block; text-align: start; max-width: 100%; overflow-wrap: anywhere; }
+.branch-list { padding: 0; margin: 0; list-style: none; }
+.learning-branches > .branch-list { padding-inline-start: 13px; margin-inline-start: 3px; border-inline-start: 1px solid var(--line); }
+.learning-branches > .branch-list[data-deep="true"] { padding-inline-start: 0; margin-inline-start: 0; border-inline-start: 0; }
+.branch-list > li { min-width: 0; }
+.branch-list .branch-question { display: flex; justify-content: flex-start; text-align: start; max-width: 100%; overflow-wrap: anywhere; }
+.branch-question small { flex-shrink: 0; font-size: .72rem; color: var(--muted); }
+.branch-question[aria-current="location"] { background: var(--mist); padding-inline: 8px; }
+.branch-list-status { color: var(--muted); padding-block: 8px; font-size: .84rem; }
 .branch-trail { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: .74rem; }
 .branch-trail > :not(:first-child)::before { content: '›'; color: var(--muted); padding-inline-end: 4px; }
 .branch-trail > .text-button { min-width: 0; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; }
@@ -28,15 +32,38 @@
   overflow: hidden; overflow-wrap: anywhere; font-size: clamp(1rem, 1.7vw, 1.38rem); line-height: 1.35;
 }
 .learning-space .branch-return { white-space: nowrap; }
-.branch-message-menu { position: relative; align-self: end; font-size: .75rem; }
-.branch-message-menu summary { margin-inline-start: auto; padding-inline: 7px; }
-.branch-message-actions {
-  position: absolute; z-index: 2; inset: 100% 0 auto auto;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 3px 8px;
+.learning-space .branch-message-action { align-self: end; min-height: 32px; font-size: .75rem; }
+.branch-composer-tools {
+  display: flex; align-items: center; gap: 10px; color: var(--accent);
+  min-height: 30px; padding-inline: 3px; font-size: .78rem;
 }
-.branch-message-actions button { display: block; white-space: nowrap; }
+.learning-space .branch-composer-tools button { min-height: 30px; padding-block: 4px; font-size: .78rem; }
+.learning-space .learning-space-input .branch-composer-submit {
+  width: auto; padding-inline: 11px; border-radius: 9px; font-size: .76rem; white-space: nowrap;
+}
+.branch-navigator {
+  width: min(480px, calc(100% - 28px)); max-height: min(74dvh, 34rem);
+  border: 1px solid var(--line); border-radius: 13px; padding: 0; background: var(--surface); color: var(--ink);
+}
+.branch-navigator::backdrop { background: #193d3454; }
+.branch-navigator-heading {
+  position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: start;
+  gap: 12px; padding: 15px 17px 11px; background: var(--paper); border-bottom: 1px solid var(--line);
+}
+.branch-navigator-heading h2 { font: 680 1.2rem/1.35 var(--display); }
+.branch-navigator-heading p { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.branch-navigator-close {
+  flex-shrink: 0; display: inline-grid; place-items: center;
+  min-width: 36px; min-height: 36px; padding: 0;
+}
+.branch-navigator-content { padding: 12px 17px 16px; }
+.branch-navigator-content > .branch-list > li + li { border-top: 1px solid var(--line); }
+.branch-recent {
+  display: grid; width: 100%; gap: 1px; text-align: start; color: var(--ink);
+  background: var(--mist); border-color: var(--line); margin-bottom: 9px; overflow-wrap: anywhere;
+}
+.branch-recent span { color: var(--muted); font-size: .74rem; }
 .learning-space .branch-start-question { overflow-wrap: anywhere; }
-.learning-space-branch-children { padding: 0 var(--chat-gutter) 5px; }
 .learning-space-long-track { display: block; width: 100%; height: 4px; accent-color: var(--accent); }
 .step-branch-count { font-size: .78rem; color: var(--muted); }
 @media (max-width: 720px) {
@@ -44,5 +71,6 @@
     grid-template: "partner stage stage" auto "actions actions actions" auto / auto minmax(0, 1fr) auto;
   }
   .learning-space.is-branch .learning-space-header-tools { justify-self: stretch; justify-content: flex-end; }
-  .learning-space .branch-return, .branch-message-menu summary, .branch-message-actions button, .learning-branches summary { min-height: 44px; }
+  .learning-space .branch-return, .learning-space .branch-message-action, .learning-space .branch-composer-tools button,
+  .branch-navigator-close, .branch-question, .learning-branches summary { min-height: 44px; }
 }

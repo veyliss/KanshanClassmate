@@ -12,8 +12,8 @@ import { LearningReview } from './LearningReview'
 import { draftWithReviewQuestion } from './reviewTask'
 import { captureReadingPosition, conversationScrollState, restoreReadingPosition, type ConversationReading, type ConversationReadingStore } from './conversationReading'
 import { parseArrowFlow } from './lessonFlow'
-import { BranchTrail, LearningBranches } from './LearningBranches'
-import { studyStorageKey } from './recentLessons'
+import { BranchNavigator, BranchTrail } from './LearningBranches'
+import { saveRecentBranch, studyStorageKey } from './recentLessons'
 import './learn.css'
 
 type Props = {
@@ -134,6 +134,10 @@ export function Learn({
   }, [draftKey, durableDraftKey])
 
   const branchCount = branch?.branch_count ?? step.branch_count ?? 0
+  useEffect(() => {
+    if (branch) saveRecentBranch(readingPositions.userID, goal.conversation_id, step.id, branch)
+  }, [branch, goal.conversation_id, step.id, readingPositions.userID])
+
   useEffect(() => {
     if (!branchCount) return
     const request = new AbortController()
@@ -265,6 +269,16 @@ export function Learn({
     saveReading({ [positionKey]: atBottom ? null : captureReadingPosition(container, content) })
   }
 
+  function visitBranch(id: string) {
+    if (conversation.current) rememberReading(conversation.current)
+    onOpenBranch(id)
+  }
+
+  function visitAncestor(id: string, sourceID?: string) {
+    if (conversation.current) rememberReading(conversation.current)
+    onOpenAncestor(id, sourceID)
+  }
+
   function saveReading(change: Partial<ConversationReading>) {
     const previous = readingPositions.get(readingScope)
     readingPositions.set(readingScope, { stagePosition: null, allPosition: null, ...previous, allSteps, ...change })
@@ -375,7 +389,7 @@ export function Learn({
             </span>}
           </div>}
           <div className="learning-space-heading">
-            {branch ? <><BranchTrail branch={branch} onOpen={onOpenAncestor} />
+            {branch ? <><BranchTrail branch={branch} onOpen={visitAncestor} />
               <h1 className="learning-space-stage-heading" title={branch.title}>{branch.title}</h1></> : <>
             <div className="learning-space-context">
               {goalContext}
@@ -397,14 +411,17 @@ export function Learn({
             </>}
           </div>
           <div className="learning-space-header-tools">
-            {!branch && <TopicQuestions key={readingScope} goalID={goal.id} stepID={step.id} stageTitle={stage} onUnauthorized={onUnauthorized} />}
+            {!branch && <TopicQuestions key={`questions.${readingScope}`} goalID={goal.id} stepID={step.id} stageTitle={stage} onUnauthorized={onUnauthorized} />}
             <button type="button" className="knowledge-cards-entry" onClick={() => knowledge.showIndex()} aria-haspopup="dialog">
               <Icon name="book" size={15} /><span>知识卡片</span>
             </button>
+            <BranchNavigator key={`branches.${readingScope}`} goalID={goal.id} stepID={step.id} stageTitle={stage}
+              userID={readingPositions.userID} conversationID={goal.conversation_id} current={branch}
+              onOpen={visitBranch} onUnauthorized={onUnauthorized} />
             <button type="button" className="learning-space-goal-path" aria-label={`查看学习路径：${goal.title}`} onClick={onOpenPath}>
               <Icon name="route" size={15} /><span>路径</span>
             </button>
-            {branch ? <button type="button" className="learning-space-goal-path branch-return" onClick={() => onOpenAncestor(step.id)}>返回主线</button> : nextStage ? (
+            {branch ? <button type="button" className="learning-space-goal-path branch-return" onClick={() => visitAncestor(step.id)}>返回主线</button> : nextStage ? (
               <button type="button" className="learning-space-next" title={nextStage.title}
                 aria-label={`${nextStage.label}：${nextStage.title}`} onClick={() => {
                   nextStage.open()
@@ -424,16 +441,12 @@ export function Learn({
           </div>
         </div>
         {historicalVersion !== undefined && <p className="learning-space-history-note">历史路径 · 第 {historicalVersion} 版</p>}
-        {branch && branchCount > 0 && <div className="learning-space-branch-children">
-          <LearningBranches key={nodeID} goalID={goal.id} parentID={nodeID} count={branchCount} onOpen={onOpenBranch} onUnauthorized={onUnauthorized} />
-        </div>}
         {!branch && <div className="learning-space-task-detail" id="learning-stage-details" hidden={!stageOpen}>
           {titleClipped && <strong>{stage}</strong>}
           <p>{step.description}</p>
           {displayedMessages.length > 0 && <div className="learning-space-detail-actions">
             <button type="button" disabled={streaming || loading} onClick={startLesson}>请看山讲解这一阶段</button>
           </div>}
-          {stageOpen && <LearningBranches key={nodeID} goalID={goal.id} parentID={nodeID} count={branchCount} onOpen={onOpenBranch} onUnauthorized={onUnauthorized} />}
         </div>}
       </header>
       {reviewID && <LearningReview key={`${reviewID}:${goal.id}:${nodeID}`} taskID={reviewID} goalID={goal.id} stepID={nodeID}
@@ -499,20 +512,10 @@ export function Learn({
                         </div>
                       )}
                       {!assistant && message.step_id === nodeID && message.id !== `${message.request_id}-user` && (
-                        <details className="branch-message-menu" onKeyDown={event => {
-                          if (event.key === 'Escape') {
-                            event.currentTarget.open = false
-                            event.currentTarget.querySelector('summary')?.focus({ preventScroll: true })
-                          }
-                        }}>
-                          <summary aria-label="提问更多操作">更多</summary>
-                          <div className="branch-message-actions"><button type="button" className="text-button" disabled={openingBranch} onClick={event => {
-                            const menu = event.currentTarget.closest('details')
-                            if (menu) menu.open = false
-                            if (linkedBranch) onOpenBranch(linkedBranch.id)
-                            else void openQuestionBranch({ source_id: message.id })
-                          }}>{linkedBranch ? '继续分支' : '开个分支'}</button></div>
-                        </details>
+                        <button type="button" className="text-button branch-message-action" disabled={openingBranch} onClick={() => {
+                          if (linkedBranch) visitBranch(linkedBranch.id)
+                          else void openQuestionBranch({ source_id: message.id })
+                        }}><Icon name="route" size={14} />{linkedBranch ? '继续分支' : '开个分支'}</button>
                       )}
                       {message.status === 'failed' && <p className="learning-space-message-status">这一轮已中断，可以在下方重试。</p>}
                       {message === lastReply && followUps.length > 0 && <div className="learning-space-follow-ups" aria-label="跟进这条回复" role="group">

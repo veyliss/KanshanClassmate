@@ -16,8 +16,9 @@ type Branch struct {
 }
 
 type BranchAncestor struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	SourceID string `json:"source_id,omitempty"`
 }
 
 type BranchLocation struct {
@@ -68,19 +69,19 @@ func readBranch(ctx context.Context, tx *sql.Tx, userID, goalID, id string) (Bra
 	if err != nil {
 		return location, err
 	}
-	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE ancestors(id,title,parent,depth) AS (
-		SELECT id,title,branch_parent_id,1 FROM learning_steps WHERE id=? AND goal_id=?
+	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE ancestors(id,title,parent,source,depth) AS (
+		SELECT id,title,branch_parent_id,branch_source_id,1 FROM learning_steps WHERE id=? AND goal_id=?
 		UNION ALL
-		SELECT s.id,s.title,s.branch_parent_id,a.depth+1 FROM ancestors a
+		SELECT s.id,s.title,s.branch_parent_id,s.branch_source_id,a.depth+1 FROM ancestors a
 		JOIN learning_steps s ON s.id=a.parent AND s.goal_id=?
-	) SELECT id,title FROM ancestors ORDER BY depth DESC`, item.ParentID, goalID, goalID)
+	) SELECT id,title,COALESCE(source,'') FROM ancestors ORDER BY depth DESC`, item.ParentID, goalID, goalID)
 	if err != nil {
 		return location, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var ancestor BranchAncestor
-		if err := rows.Scan(&ancestor.ID, &ancestor.Title); err != nil {
+		if err := rows.Scan(&ancestor.ID, &ancestor.Title, &ancestor.SourceID); err != nil {
 			return location, err
 		}
 		location.Ancestors = append(location.Ancestors, ancestor)

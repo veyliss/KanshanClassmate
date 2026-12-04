@@ -8,7 +8,7 @@ export type PathAdjustment = {
   replacement_steps: StageDraft[]; mode?: 'adjust' | 'extend'
 }
 export type Branch = { id: string; parent_id: string; title: string; source_id?: string; branch_count: number }
-export type BranchLocation = Branch & { ancestors: { id: string; title: string }[] }
+export type BranchLocation = Branch & { ancestors: { id: string; title: string; source_id?: string }[] }
 export type BranchInput = { question: string } | { source_id: string }
 export type Completion = { goal_id: string; step_id: string; xp_awarded: number; completed_at: string }
 export type Home = { goals: Goal[]; current_goal_id: string | null; current_step_id: string | null; total_xp: number; recent_records: Completion[] }

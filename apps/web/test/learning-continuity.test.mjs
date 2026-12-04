@@ -226,3 +226,15 @@ test('rereading history near the bottom does not engage automatic following', ()
     atBottom: true, showLatest: false,
   })
 })
+
+test('recent branches are scoped to the account, conversation, and mainline stage', t => {
+  useStorage(t, 'localStorage', storage())
+  const branch = { id: 'deep-branch', title: '无缓冲同步' }
+  study.saveRecentBranch('account-a', 'go-chat', 'stage-one', branch)
+  study.saveRecentBranch('account-a', 'go-chat', 'stage-two', { id: 'other-branch', title: '其他阶段' })
+
+  assert.deepEqual(study.readRecentBranch('account-a', 'go-chat', 'stage-one'), branch)
+  assert.equal(study.readRecentBranch('account-a', 'go-chat', 'stage-two').id, 'other-branch')
+  assert.equal(study.readRecentBranch('account-b', 'go-chat', 'stage-one'), null)
+  assert.equal(study.readRecentBranch('account-a', 'other-chat', 'stage-one'), null)
+})

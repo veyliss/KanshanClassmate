@@ -495,7 +495,11 @@ export function App() {
 
   function openBranchAncestor(id: string, sourceID?: string) {
     if (!goal || !step || !branch) return
-    openLesson(goal.id, step.id, undefined, historicalPath, id === step.id ? undefined : id, sourceID)
+    const returningToStage = id === step.id
+    const stageReading = conversationReading?.get(`${goal.conversation_id}.${step.id}`)
+    const firstBranch = branch.ancestors[1] ?? branch
+    const anchor = sourceID ?? (returningToStage && !stageReading ? firstBranch.source_id : undefined)
+    openLesson(goal.id, step.id, undefined, historicalPath, returningToStage ? undefined : id, anchor)
   }
 
   function openCreatedBranch(location: BranchLocation) {

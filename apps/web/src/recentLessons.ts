@@ -1,10 +1,30 @@
-import type { Goal } from './api'
+import type { Branch, Goal } from './api'
 
 export type RecentLesson = { stepID: string; title: string; version: number | null; branchID?: string; stageTitle?: string }
 export const recentLessonsKey = 'kanshan.recent-lessons'
 
 export function studyStorageKey(userID: string, name: string) {
   return `kanshan.study.${encodeURIComponent(userID)}.${name}`
+}
+
+type RecentBranch = Pick<Branch, 'id' | 'title'>
+
+function recentBranchKey(userID: string, conversationID: string, rootStepID: string) {
+  return studyStorageKey(userID, `branch.${conversationID}.${rootStepID}`)
+}
+
+export function readRecentBranch(userID: string, conversationID: string, rootStepID: string): RecentBranch | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(recentBranchKey(userID, conversationID, rootStepID)) || 'null')
+    if (typeof saved?.id === 'string' && saved.id.length > 0 && typeof saved.title === 'string') return saved
+  } catch { /* The complete branch list is still available. */ }
+  return null
+}
+
+export function saveRecentBranch(userID: string, conversationID: string, rootStepID: string, { id, title }: RecentBranch) {
+  try {
+    localStorage.setItem(recentBranchKey(userID, conversationID, rootStepID), JSON.stringify({ id, title }))
+  } catch { /* Browsing branches does not require durable storage. */ }
 }
 
 function isRecentLesson(lesson: RecentLesson | null | undefined): lesson is RecentLesson {

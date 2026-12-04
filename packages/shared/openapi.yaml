@@ -874,6 +874,7 @@ components:
                 properties:
                   id: {$ref: '#/components/schemas/Id'}
                   title: {type: string}
+                  source_id: {$ref: '#/components/schemas/Id', description: 上级分支的发起消息。用于定位它在上一层的原提问。}
     PathDraftStep:
       type: object
       additionalProperties: false
