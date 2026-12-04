@@ -11,7 +11,7 @@ import greetingWave from '../../../assets/liu-kanshan/animations/greeting-wave.g
 import lookAround from '../../../assets/liu-kanshan/animations/look-around.gif'
 import wakeUp from '../../../assets/liu-kanshan/animations/wake-up.gif'
 import headPat from '../../../assets/liu-kanshan/animations/head-pat.gif'
-import highFive from '../../../assets/liu-kanshan/animations/high-five.gif'
+import highFive from '../../../assets/liu-kanshan/animations/high-five.png'
 import type { CompanionState } from './api'
 import type { PetOutfit } from './PetWardrobe'
 import './companion-motion.css'
@@ -22,7 +22,7 @@ const gestureClips = {
   peek: { src: lookAround, duration: 1050 },
   wake: { src: wakeUp, duration: 900 },
   pat: { src: headPat, duration: 1060 },
-  highFive: { src: highFive, duration: 1630 },
+  highFive: { src: highFive, duration: 1100 },
 }
 const poseLoadTimeout = 2500
 const gestureBlobs = new Map<string, Promise<Blob>>()
@@ -122,7 +122,7 @@ export function CompanionImage({ state, outfit, gesture, holdStill, onGestureEnd
         try {
           const blob = await loadGestureBlob(source)
           if (!current) return
-          // Give the cached GIF bytes a fresh image resource for each playback.
+          // Give the cached animation bytes a fresh image resource for each playback.
           playbackURL = URL.createObjectURL(blob)
           src = await readyPose(playbackURL, still)
         } catch { /* Use the still pose when the gesture asset is unavailable. */ }
@@ -167,7 +167,7 @@ export function CompanionImage({ state, outfit, gesture, holdStill, onGestureEnd
     }
     let current = true
     let settle: ReturnType<typeof setTimeout>
-    // Start timing after the decoded GIF has been painted into the current pose.
+    // Start timing after the decoded animation has been painted into the current pose.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         settle = setTimeout(async () => {

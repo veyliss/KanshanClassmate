@@ -116,7 +116,7 @@ export function PetQuickReview({ round, setRound, remaining, openWorkspace }: {
           {!flipped && <span className="pet-review-timing" ref={timing} role={remaining === 0 ? 'status' : 'timer'}>
             {remaining === 0 ? '时间到，可以翻面了' : `还剩 ${Math.ceil(remaining / 1000)} 秒`}
           </span>}
-          {flipped && (answer ? <div className="pet-review-answer" tabIndex={0} aria-label="知识卡讲解"><Markdown content={answer.content} /></div>
+          {flipped && (answer ? <div className="pet-review-answer" role="region" aria-label="知识卡讲解"><Markdown content={answer.content} /></div>
             : answerError ? <p role="alert">{answerError}</p> : <p role="status">正在翻面…</p>)}
         </div>
         <div className="pet-feature-actions">

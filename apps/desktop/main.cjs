@@ -32,6 +32,7 @@ let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 const petPanelName = 'kanshan-pet-panel'
 const petCalloutName = 'kanshan-pet-callout'
+const petPanelSize = { width: 336, height: 368 }
 const walkFrameTime = 1000 / 60
 const webPreferences = {
   preload: path.join(__dirname, 'preload.cjs'),
@@ -76,7 +77,7 @@ function makeWindow(options) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
-          parent: window, show: false, width: 300, height: 312, skipTaskbar: true, alwaysOnTop: true,
+          parent: window, show: false, ...petPanelSize, skipTaskbar: true, alwaysOnTop: true,
           frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
           resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
           webPreferences,
@@ -112,8 +113,7 @@ function calloutBounds(figure, area, expanded) {
   const right = area.x + area.width - 6
   const top = area.y + 6
   const bottom = area.y + area.height - 6
-  const panelWidth = 300
-  const panelHeight = 312
+  const { width: panelWidth, height: panelHeight } = petPanelSize
   const targetWidth = expanded ? panelWidth : 174
   const targetHeight = expanded ? panelHeight : 48
   const beforeFigure = Math.min(figure.x - gap, right)
@@ -138,10 +138,10 @@ function calloutBounds(figure, area, expanded) {
   const startBelow = clamp(figure.y, top, bottom)
   const endAbove = clamp(figure.y + figure.height, top, bottom)
   const alignBottom = bottom - startBelow < Math.min(panelHeight, endAbove - top)
-  const start = alignBottom ? top : startBelow
-  const end = alignBottom ? endAbove : bottom
-  const height = Math.min(targetHeight, end - start)
-  const y = expanded && alignBottom ? end - height : clamp(figure.y + (expanded ? 0 : 18), start, end - height)
+  const height = Math.min(targetHeight, bottom - top)
+  // Slide a side panel along the screen edge so it keeps its height near either corner.
+  const preferredY = expanded ? (alignBottom ? endAbove - height : startBelow) : figure.y + 18
+  const y = clamp(preferredY, top, bottom - height)
   return { placement, alignBottom, callout: { x, y, width, height } }
 }
 

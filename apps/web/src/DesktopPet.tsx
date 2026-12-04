@@ -35,6 +35,7 @@ type PanelHost = { popup: Window; body: HTMLElement; stylesReady: Promise<void[]
 type PetGesture = GesturePlayback & { automatic: boolean }
 type PanelView = 'study' | 'play' | 'search' | 'focus' | 'wardrobe' | 'review' | 'breathing' | 'walk-settings'
 type WalkPhase = 'stopped' | 'walking' | 'looking' | 'returning'
+type SearchReading = { id: number; top: number; block?: { index: number; offset: number } }
 
 const interactions = ['wave', 'peek', 'hop', 'nod'] as const
 const gestureMessages = { wave: '挥挥手。', peek: '转头看看。', hop: '轻轻跳一下。', nod: '点点头。', wake: '醒来啦。', pat: '被摸摸头啦。', highFive: '击掌！' }
@@ -119,9 +120,10 @@ export function DesktopPet() {
   const [refreshing, setRefreshing] = useState(false)
   const toggleButton = useRef<HTMLButtonElement>(null)
   const panelElement = useRef<HTMLElement>(null)
+  const panelBody = useRef<HTMLDivElement>(null)
   const walkSprite = useRef<HTMLSpanElement | null>(null)
   const walkPose = useRef<WalkPose | null>(null)
-  const searchReading = useRef<{ id: number; top: number } | null>(null)
+  const searchReading = useRef<SearchReading | null>(null)
   const retryButton = useRef<HTMLButtonElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
   const homeRequest = useRef<AbortController | null>(null)
@@ -246,9 +248,23 @@ export function DesktopPet() {
   useEffect(() => { setIdleCaptionIndex(0) }, [greeting])
 
   const rememberSearchReading = useCallback(() => {
-    const panel = panelElement.current
-    const resultID = panel?.dataset.searchResult
-    if (panel && resultID) searchReading.current = { id: Number(resultID), top: panel.scrollTop }
+    const body = panelBody.current
+    const resultID = body?.dataset.searchResult
+    if (!body || !resultID) return
+
+    const reading: SearchReading = { id: Number(resultID), top: body.scrollTop }
+    const answer = body.querySelector('.zhida-response')
+    const viewportTop = body.getBoundingClientRect().top
+    // Keep the first visible answer block so rewrapping the text preserves the reading spot.
+    if (answer && answer.getBoundingClientRect().top <= viewportTop) {
+      for (const [index, block] of Array.from(answer.children).entries()) {
+        const bounds = block.getBoundingClientRect()
+        if (bounds.bottom <= viewportTop) continue
+        reading.block = { index, offset: viewportTop - bounds.top }
+        break
+      }
+    }
+    searchReading.current = reading
   }, [])
 
   useEffect(() => {
@@ -386,19 +402,26 @@ export function DesktopPet() {
   }, [panelHost])
 
   const restoreSearchReading = useEffectEvent(() => {
-    const panel = panelElement.current
-    if (!panel) return
+    const body = panelBody.current
+    if (!body) return
     const saved = searchReading.current
     if (saved && saved.id === searchResultID && (saved.top > 0 || !search.result?.unread)) {
-      panel.scrollTop = saved.top
+      const block = saved.block && body.querySelector('.zhida-response')?.children[saved.block.index]
+      if (saved.block && block) {
+        const bounds = block.getBoundingClientRect()
+        const offset = Math.min(saved.block.offset, Math.max(0, bounds.height - 1))
+        body.scrollTop += bounds.top - body.getBoundingClientRect().top + offset
+      } else {
+        body.scrollTop = saved.top
+      }
     } else if (search.result?.unread) {
-      const result = panel.querySelector<HTMLElement>('.pet-search-result')
+      const result = body.querySelector<HTMLElement>('.pet-search-result')
       if (result) {
-        panel.scrollTop = result.offsetTop - panel.clientTop
+        body.scrollTop = result.offsetTop
         result.focus({ preventScroll: true })
       }
     } else {
-      panel.scrollTop = 0
+      body.scrollTop = 0
     }
   })
   useLayoutEffect(() => {
@@ -472,6 +495,11 @@ export function DesktopPet() {
     if (next && desktop?.showPetPanel) ensurePanelHost()
     desktop?.expandPet(next)
     if (!hasNativeLayout) setWebExpanded(next)
+  }
+
+  function collapsePanel() {
+    setPanelOpen(false)
+    toggleButton.current?.focus({ preventScroll: true })
   }
 
   function selectPanelView(view: PanelView) {
@@ -617,8 +645,7 @@ export function DesktopPet() {
       onKeyDown={event => {
         if (expanded && event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
           event.preventDefault()
-          setPanelOpen(false)
-          toggleButton.current?.focus({ preventScroll: true })
+          collapsePanel()
         }
       }}>
       <div className="pet-figure" style={figureStyle}>
@@ -644,117 +671,130 @@ export function DesktopPet() {
       </div>
       {renderCallout(expanded ? (
           <section className="pet-panel" id="pet-panel" ref={panelElement} aria-label="桌宠快捷面板"
-            data-view={panelView} data-search-result={panelView === 'search' ? searchResultID : undefined}
-            tabIndex={panelView === 'search' ? 0 : undefined}>
+            data-view={panelView}>
             <header className="pet-panel-header">
               {panelView === 'study' || panelView === 'play' || panelView === 'search' ? (
                 <nav className="pet-panel-nav" aria-label="快捷面板">
-                  <button type="button" aria-pressed={panelView === 'study'} onClick={() => selectPanelView('study')}>学习</button>
-                  <button type="button" aria-pressed={panelView === 'play'} onClick={() => selectPanelView('play')}>互动</button>
-                  <button type="button" aria-pressed={panelView === 'search'} onClick={() => selectPanelView('search')}>搜索</button>
+                  <button type="button" aria-pressed={panelView === 'study'} onClick={() => selectPanelView('study')}>
+                    <Icon name="book" size={15} />学习
+                  </button>
+                  <button type="button" aria-pressed={panelView === 'play'} onClick={() => selectPanelView('play')}>
+                    <Icon name="sparkles" size={15} />互动
+                  </button>
+                  <button type="button" aria-pressed={panelView === 'search'} onClick={() => selectPanelView('search')}>
+                    <Icon name="search" size={15} />搜索
+                  </button>
                 </nav>
               ) : <button type="button" className="pet-panel-back" onClick={() => setPanelView(panelView === 'focus' ? 'study' : 'play')}>
                 <Icon name="chevronRight" size={13} />{panelView === 'focus' ? '返回学习' : '返回互动'}
               </button>}
-              {desktop && <button type="button" className="pet-close" onClick={() => desktop.hidePet ? desktop.hidePet() : desktop.closePet()}>
-                {desktop.hidePet ? '隐藏桌宠' : '关闭桌宠'}
-              </button>}
-            </header>
-            {highFiveFeedback && <p className="pet-gesture-feedback" role="status">{gestureMessages.highFive}</p>}
-            {panelView === 'study' ? <>
-            <div className="pet-task" role="status">
-              <span className="pet-context"><Icon name="flag" size={13} />当前目标</span>
-              <strong title={title}>{title}</strong>
-              <span className="pet-description" title={description}>{description}</span>
-            </div>
-            {greeting && <div className="pet-greeting" role="region" aria-label="在线问候">
-              <p role="status">{greeting.message}</p>
-              <button type="button" aria-label="关闭这条问候" onClick={() => {
-                companion.dismiss()
-                openButton.current?.focus({ preventScroll: true })
-              }}>×</button>
-            </div>}
-            {error && (
-              <button className="pet-retry" type="button" ref={retryButton} aria-disabled={refreshing}
-                onClick={() => { if (!refreshing) setRetry(previous => previous + 1) }}>
-                {refreshing ? '正在重试…' : '重试'}
-              </button>
-            )}
-            <div className="pet-actions">
-              <button type="button" className="pet-open" ref={openButton} onClick={() => open(false)}>
-                <Icon name="book" size={16} />打开学习空间
-              </button>
-              {goal && <button type="button" onClick={() => open(true)}><Icon name="chat" size={15} />快速提问</button>}
-            </div>
-            <PetStudyTools focusLabel={focus.phase === 'ready' ? '25 分钟' : clockText(focus.remaining)}
-              onFocus={() => setPanelView('focus')} onLearn={desktop?.openLearning ? openLearning : undefined} />
-            <div className="pet-settings" role="group" aria-label="陪伴设置" aria-busy={companion.loading || companion.saving}>
-              {settings && <>
-                <div className="pet-toggles">
-                  <label><input type="checkbox" checked={settings.greetings_enabled} disabled={companion.saving}
-                    onChange={event => void companion.update({ greetings_enabled: event.target.checked })} />在线问候</label>
-                  <label><input type="checkbox" checked={settings.do_not_disturb} disabled={companion.saving}
-                    onChange={event => void companion.update({ do_not_disturb: event.target.checked })} />免打扰</label>
-                </div>
-                <button className="pet-rest" type="button" disabled={companion.saving || displayState === 'thinking'}
-                  onClick={() => void companion.update({ resting: !settings.resting })}>
-                  {settings.resting ? '我休息好了' : '歇一会儿'}
-                </button>
-                <button className="pet-interact" type="button" onClick={() => playInteraction(false)}
-                  disabled={!canAct}>
-                  <Icon name="sparkles" size={13} />互动一下
-                </button>
-              </>}
-              {companion.loading && <p role="status">正在读取陪伴设置…</p>}
-              {companion.error && <>
-                <p role="status">{companion.error}</p>
-                <button type="button" className="pet-retry" onClick={() => companion.refresh()}>重新读取陪伴设置</button>
-              </>}
-            </div>
-            </> : panelView === 'play' ? <div className="pet-play">
-              <PetCheckIn reply={waveFeedback ? gestureCaption : checkIn?.reply} enabled={canCheckIn} onMood={respondToMood} />
-              <div className="pet-play-actions" role="group" aria-label="和桌宠互动">
-                <button type="button" disabled={!canAct} onClick={() => playGesture('wave')}><Icon name="chat" size={16} />挥挥手</button>
-                <button type="button" disabled={!canAct} onClick={() => playGesture('pat')}><Icon name="sparkles" size={16} />摸摸头</button>
-                <button type="button" disabled={!canAct} onClick={() => playGesture('highFive')}><Icon name="hand" size={16} />击掌</button>
-                {desktop?.startPetWalk && <button type="button" disabled={!canAct || reducedMotion} onClick={startWalk}
-                  title={reducedMotion ? '系统已开启减少动态效果' : undefined}><Icon name="footprints" size={16} />出去走走</button>}
-              </div>
-              <div className="pet-play-tools">
-                {desktop?.startPetWalk && <button type="button" onClick={() => setPanelView('walk-settings')}>
-                  <Icon name="sliders" size={15} /><span>自动散步</span>
-                  <small>{walkSaveFailed ? '未保存' : walkPreferences.enabled ? autoWalkFrequencies[walkPreferences.frequency].label : '已关闭'}</small><Icon name="chevronRight" size={14} />
+              <div className="pet-panel-controls">
+                {desktop && <button type="button" className="pet-close" onClick={() => desktop.hidePet ? desktop.hidePet() : desktop.closePet()}>
+                  {desktop.hidePet ? '隐藏桌宠' : '关闭桌宠'}
                 </button>}
-                <button type="button" onClick={() => setPanelView('breathing')}>
-                  <Icon name="cup" size={15} /><span>一起缓缓</span><small>{breathingActive ? clockText(breathing.remaining) : '30 秒'}</small><Icon name="chevronRight" size={14} />
-                </button>
-                <button type="button" onClick={() => setPanelView('focus')}>
-                  <Icon name="clock" size={15} /><span>陪学计时</span><small>{focus.phase === 'ready' ? '25 分钟' : clockText(focus.remaining)}</small><Icon name="chevronRight" size={14} />
-                </button>
-                <button type="button" onClick={() => setPanelView('review')}>
-                  <Icon name="layers" size={15} /><span>30 秒复习</span><Icon name="chevronRight" size={14} />
-                </button>
-                <button type="button" onClick={() => setPanelView('wardrobe')}>
-                  <Icon name="outfit" size={15} /><span>桌宠装扮</span>{home && <small>{home.total_xp} XP</small>}<Icon name="chevronRight" size={14} />
+                <button type="button" className="pet-collapse" aria-label="收起面板" title="收起面板" onClick={collapsePanel}>
+                  <Icon name="x" size={16} />
                 </button>
               </div>
-            </div> : panelView === 'search' ? (
-              <PetSearch search={search} onLearn={desktop?.openLearning ? openLearning : undefined} />
-            ) : panelView === 'walk-settings' ? (
-              <PetWalkSettings preferences={walkPreferences} onChange={changeWalkPreferences}
-                saveFailed={walkSaveFailed} onRetrySave={() => persistWalkPreferences(walkPreferences)} />
-            ) : panelView === 'focus' ? (
-              <PetFocus focus={focus} resting={displayState === 'sleepy'} canStart={resting === false && !walking && !highFiving && !breathingActive}
-                startBlockedNote={breathingActive ? '结束放松后，可以开始专注。' : undefined} />
-            ) : panelView === 'breathing' ? (
-              <PetBreathing breathing={breathing} canStart={canAct}
-                blockedNote={displayState === 'sleepy' ? '看山正在休息。' : focusRunning ? '暂停陪学计时后，可以开始放松。' : undefined} />
-            ) : panelView === 'wardrobe' ? (
-              <PetWardrobe equipped={outfit} xp={home?.total_xp ?? null} error={error} onEquip={equipOutfit}
-                onRetry={() => setRetry(previous => previous + 1)} />
-            ) : (
-              <PetQuickReview round={reviewRound} setRound={setReviewRound} remaining={reviewRemaining} openWorkspace={() => open(false)} />
-            )}
+            </header>
+            <div className="pet-panel-body" key={panelView} ref={panelBody} role="region" aria-label="面板内容" tabIndex={0}
+              data-search-result={panelView === 'search' ? searchResultID : undefined}>
+              {highFiveFeedback && <p className="pet-gesture-feedback" role="status">{gestureMessages.highFive}</p>}
+              {panelView === 'study' ? <>
+                <div className="pet-task" role="status">
+                  <span className="pet-context"><Icon name="flag" size={13} />当前目标</span>
+                  <strong title={title}>{title}</strong>
+                  <span className="pet-description" title={description}>{description}</span>
+                </div>
+                {greeting && <div className="pet-greeting" role="region" aria-label="在线问候">
+                  <p role="status">{greeting.message}</p>
+                  <button type="button" aria-label="关闭这条问候" onClick={() => {
+                    companion.dismiss()
+                    openButton.current?.focus({ preventScroll: true })
+                  }}>×</button>
+                </div>}
+                {error && (
+                  <button className="pet-retry" type="button" ref={retryButton} aria-disabled={refreshing}
+                    onClick={() => { if (!refreshing) setRetry(previous => previous + 1) }}>
+                    {refreshing ? '正在重试…' : '重试'}
+                  </button>
+                )}
+                <div className="pet-actions">
+                  <button type="button" className="pet-open" ref={openButton} onClick={() => open(false)}>
+                    <Icon name="book" size={16} />打开学习空间
+                  </button>
+                  {goal && <button type="button" onClick={() => open(true)}><Icon name="chat" size={15} />快速提问</button>}
+                </div>
+                <PetStudyTools focusLabel={focus.phase === 'ready' ? '25 分钟' : clockText(focus.remaining)}
+                  onFocus={() => setPanelView('focus')} onLearn={desktop?.openLearning ? openLearning : undefined} />
+                <div className="pet-settings" role="group" aria-label="陪伴设置" aria-busy={companion.loading || companion.saving}>
+                  {settings && <>
+                    <div className="pet-toggles">
+                      <label><input type="checkbox" checked={settings.greetings_enabled} disabled={companion.saving}
+                        onChange={event => void companion.update({ greetings_enabled: event.target.checked })} />在线问候</label>
+                      <label><input type="checkbox" checked={settings.do_not_disturb} disabled={companion.saving}
+                        onChange={event => void companion.update({ do_not_disturb: event.target.checked })} />免打扰</label>
+                    </div>
+                    <button className="pet-rest" type="button" disabled={companion.saving || displayState === 'thinking'}
+                      onClick={() => void companion.update({ resting: !settings.resting })}>
+                      {settings.resting ? '我休息好了' : '歇一会儿'}
+                    </button>
+                    <button className="pet-interact" type="button" onClick={() => playInteraction(false)}
+                      disabled={!canAct}>
+                      <Icon name="sparkles" size={13} />互动一下
+                    </button>
+                  </>}
+                  {companion.loading && <p role="status">正在读取陪伴设置…</p>}
+                  {companion.error && <>
+                    <p role="status">{companion.error}</p>
+                    <button type="button" className="pet-retry" onClick={() => companion.refresh()}>重新读取陪伴设置</button>
+                  </>}
+                </div>
+              </> : panelView === 'play' ? <div className="pet-play">
+                <PetCheckIn reply={waveFeedback ? gestureCaption : checkIn?.reply} enabled={canCheckIn} onMood={respondToMood} />
+                <div className="pet-play-actions" role="group" aria-label="和桌宠互动">
+                  <button type="button" disabled={!canAct} onClick={() => playGesture('wave')}><Icon name="chat" size={16} />挥挥手</button>
+                  <button type="button" disabled={!canAct} onClick={() => playGesture('pat')}><Icon name="sparkles" size={16} />摸摸头</button>
+                  <button type="button" disabled={!canAct} onClick={() => playGesture('highFive')}><Icon name="hand" size={16} />击掌</button>
+                  {desktop?.startPetWalk && <button type="button" disabled={!canAct || reducedMotion} onClick={startWalk}
+                    title={reducedMotion ? '系统已开启减少动态效果' : undefined}><Icon name="footprints" size={16} />出去走走</button>}
+                </div>
+                <div className="pet-play-tools">
+                  {desktop?.startPetWalk && <button type="button" onClick={() => setPanelView('walk-settings')}>
+                    <Icon name="sliders" size={15} /><span>自动散步</span>
+                    <small>{walkSaveFailed ? '未保存' : walkPreferences.enabled ? autoWalkFrequencies[walkPreferences.frequency].label : '已关闭'}</small><Icon name="chevronRight" size={14} />
+                  </button>}
+                  <button type="button" onClick={() => setPanelView('breathing')}>
+                    <Icon name="cup" size={15} /><span>一起缓缓</span><small>{breathingActive ? clockText(breathing.remaining) : '30 秒'}</small><Icon name="chevronRight" size={14} />
+                  </button>
+                  <button type="button" onClick={() => setPanelView('focus')}>
+                    <Icon name="clock" size={15} /><span>陪学计时</span><small>{focus.phase === 'ready' ? '25 分钟' : clockText(focus.remaining)}</small><Icon name="chevronRight" size={14} />
+                  </button>
+                  <button type="button" onClick={() => setPanelView('review')}>
+                    <Icon name="layers" size={15} /><span>30 秒复习</span><Icon name="chevronRight" size={14} />
+                  </button>
+                  <button type="button" onClick={() => setPanelView('wardrobe')}>
+                    <Icon name="outfit" size={15} /><span>桌宠装扮</span>{home && <small>{home.total_xp} XP</small>}<Icon name="chevronRight" size={14} />
+                  </button>
+                </div>
+              </div> : panelView === 'search' ? (
+                <PetSearch search={search} onLearn={desktop?.openLearning ? openLearning : undefined} />
+              ) : panelView === 'walk-settings' ? (
+                <PetWalkSettings preferences={walkPreferences} onChange={changeWalkPreferences}
+                  saveFailed={walkSaveFailed} onRetrySave={() => persistWalkPreferences(walkPreferences)} />
+              ) : panelView === 'focus' ? (
+                <PetFocus focus={focus} resting={displayState === 'sleepy'} canStart={resting === false && !walking && !highFiving && !breathingActive}
+                  startBlockedNote={breathingActive ? '结束放松后，可以开始专注。' : undefined} />
+              ) : panelView === 'breathing' ? (
+                <PetBreathing breathing={breathing} canStart={canAct}
+                  blockedNote={displayState === 'sleepy' ? '看山正在休息。' : focusRunning ? '暂停陪学计时后，可以开始放松。' : undefined} />
+              ) : panelView === 'wardrobe' ? (
+                <PetWardrobe equipped={outfit} xp={home?.total_xp ?? null} error={error} onEquip={equipOutfit}
+                  onRetry={() => setRetry(previous => previous + 1)} />
+              ) : (
+                <PetQuickReview round={reviewRound} setRound={setReviewRound} remaining={reviewRemaining} openWorkspace={() => open(false)} />
+              )}
+            </div>
           </section>
         ) : <p className="pet-caption" data-focus={showingFocusCaption ? focus.phase : undefined}
           data-breathing-caption={showingBreathingCaption || undefined}

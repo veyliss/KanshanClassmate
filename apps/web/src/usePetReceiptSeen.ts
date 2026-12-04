@@ -5,8 +5,8 @@ export function usePetReceiptSeen(elementRef: RefObject<HTMLElement | null>, pen
 
   useEffect(() => {
     const element = elementRef.current
-    const panel = element?.closest('.pet-panel')
-    if (pendingID === undefined || !element || !panel) return
+    const scrollArea = element?.closest('.pet-panel-body')
+    if (pendingID === undefined || !element || !scrollArea) return
     const document = element.ownerDocument
     const window = document.defaultView
     if (!window) return
@@ -20,7 +20,7 @@ export function usePetReceiptSeen(elementRef: RefObject<HTMLElement | null>, pen
     const observer = new window.IntersectionObserver(entries => {
       visible = entries[entries.length - 1].intersectionRatio > 0
       acknowledge()
-    }, { root: panel, threshold: Number.EPSILON })
+    }, { root: scrollArea, threshold: Number.EPSILON })
     observer.observe(element)
     window.addEventListener('focus', acknowledge)
     document.addEventListener('visibilitychange', acknowledge)
