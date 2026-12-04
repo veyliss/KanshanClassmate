@@ -34,13 +34,14 @@ type LearningNote struct {
 }
 
 type NoteOrigin struct {
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	NodeID    string `json:"node_id,omitempty"`
-	RootID    string `json:"root_id,omitempty"`
-	MessageID string `json:"message_id,omitempty"`
-	CardID    string `json:"card_id,omitempty"`
-	ExcerptID string `json:"excerpt_id,omitempty"`
+	Kind          string `json:"kind"`
+	Title         string `json:"title"`
+	NodeID        string `json:"node_id,omitempty"`
+	RootID        string `json:"root_id,omitempty"`
+	MessageID     string `json:"message_id,omitempty"`
+	MessageNodeID string `json:"message_node_id,omitempty"`
+	CardID        string `json:"card_id,omitempty"`
+	ExcerptID     string `json:"excerpt_id,omitempty"`
 }
 
 type NoteCitation struct {
@@ -87,6 +88,16 @@ func readNoteEdit(ctx context.Context, tx *sql.Tx, nodeID string) (NoteEdit, err
 	return note, err
 }
 
+// Resolve a conclusion's original question separately from its source branch.
+// This also repairs the links of existing entries while preserving their deduplication keys.
+const noteExcerptWithOrigin = `SELECT e.id,CASE WHEN question.id IS NULL THEN e.snapshot ELSE
+	json_set(e.snapshot,'$.origin.message_id',question.id,'$.origin.message_node_id',question.step_id) END
+	FROM learning_note_excerpts e
+	LEFT JOIN learning_steps branch ON json_type(e.snapshot,'$.conclusion')='object'
+		AND branch.id=json_extract(e.snapshot,'$.origin.node_id') AND branch.goal_id=?
+	LEFT JOIN messages question ON question.id=branch.branch_source_id
+		AND question.step_id=branch.branch_parent_id AND question.role='user'`
+
 func ReadLearningNote(ctx context.Context, db *sql.DB, userID, goalID, nodeID string) (LearningNote, error) {
 	var note LearningNote
 	tx, err := db.BeginTx(ctx, nil)
@@ -101,7 +112,7 @@ func ReadLearningNote(ctx context.Context, db *sql.DB, userID, goalID, nodeID st
 	if err != nil {
 		return note, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id, snapshot FROM learning_note_excerpts WHERE step_id=? ORDER BY rowid", nodeID)
+	rows, err := tx.QueryContext(ctx, noteExcerptWithOrigin+" WHERE e.step_id=? ORDER BY e.rowid", goalID, nodeID)
 	if err != nil {
 		return note, err
 	}
@@ -276,7 +287,11 @@ func appendNoteSelection(ctx context.Context, tx *sql.Tx, nodeID, originID strin
 	if len(included) != 0 {
 		return NoteExcerpt{}, ErrNoteSelection
 	}
-	return appendLearningNoteExcerpt(ctx, tx, nodeID, originID, item)
+	saved, err := appendLearningNoteExcerpt(ctx, tx, nodeID, originID, item)
+	if err != nil {
+		return NoteExcerpt{}, err
+	}
+	return saved, tx.Commit()
 }
 
 func appendLearningNoteExcerpt(ctx context.Context, tx *sql.Tx, nodeID, originID string, item NoteExcerpt) (NoteExcerpt, error) {
@@ -297,7 +312,7 @@ func appendLearningNoteExcerpt(ctx context.Context, tx *sql.Tx, nodeID, originID
 			return NoteExcerpt{}, err
 		}
 		existing.Origin.ExcerptID = originID
-		return existing, tx.Commit()
+		return existing, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return existing, err
@@ -324,7 +339,7 @@ func appendLearningNoteExcerpt(ctx context.Context, tx *sql.Tx, nodeID, originID
 		item.ID, nodeID, key, string(snapshot)); err != nil {
 		return NoteExcerpt{}, err
 	}
-	return item, tx.Commit()
+	return item, nil
 }
 
 func scanNoteExcerpt(row interface{ Scan(...any) error }) (NoteExcerpt, error) {

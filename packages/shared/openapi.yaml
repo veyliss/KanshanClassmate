@@ -1231,6 +1231,7 @@ components:
             node_id: {$ref: '#/components/schemas/Id'}
             root_id: {$ref: '#/components/schemas/Id'}
             message_id: {$ref: '#/components/schemas/Id'}
+            message_node_id: {$ref: '#/components/schemas/Id', description: 阶段结论的原提问所属节点。通过既有提问开出的分支可用此字段回访上级节点。}
             card_id: {$ref: '#/components/schemas/Id'}
             excerpt_id: {$ref: '#/components/schemas/Id', description: 带回主线时关联的来源分支摘录。旧摘录或来自分支正文时可省略。}
         citations:

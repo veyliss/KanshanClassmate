@@ -32,27 +32,27 @@ func ConclusionMaterial(ctx context.Context, db *sql.DB, userID, goalID, nodeID 
 		return material, nil, err
 	}
 	material.Note = trimRunes(edit.Content, 2400)
-	history, assistants, err := conclusionTurns(ctx, tx, userID, node.ID)
+	history, err := conclusionTurns(ctx, tx, userID, node.ID)
 	if err != nil {
 		return material, nil, err
 	}
-	material.Turns = history
 	sources, err := conclusionExcerpts(ctx, tx, node.ID, &material)
 	if err != nil {
 		return material, nil, err
 	}
-	for _, id := range assistants {
-		if len(sources) >= provider.ConclusionSourceLimit {
-			break
+	for _, turn := range history {
+		if turn.Role == "assistant" {
+			messageSources, err := noteMessageSources(ctx, tx, turn.id)
+			if err != nil {
+				return material, nil, err
+			}
+			for i, source := range messageSources {
+				addConclusionCitation(&turn.ConclusionPassage, &sources, i+1, source)
+			}
 		}
-		messageSources, err := noteMessageSources(ctx, tx, id)
-		if err != nil {
-			return material, nil, err
-		}
-		for _, source := range messageSources {
-			sources = appendConclusionSource(sources, source)
-		}
+		material.Turns = append(material.Turns, turn.ConclusionPassage)
 	}
+	slices.Reverse(material.Turns)
 	if len(history) == 0 && material.Note == "" && len(material.Excerpts) == 0 {
 		return material, nil, ErrConclusionMaterial
 	}
@@ -72,30 +72,29 @@ func trimRunes(value string, limit int) string {
 	return value
 }
 
-func conclusionTurns(ctx context.Context, tx *sql.Tx, userID, nodeID string) ([]provider.Turn, []string, error) {
+type conclusionTurn struct {
+	id string
+	provider.ConclusionPassage
+}
+
+func conclusionTurns(ctx context.Context, tx *sql.Tx, userID, nodeID string) ([]conclusionTurn, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.role,substr(m.content,1,1600) FROM messages m
 		WHERE m.step_id=? AND m.status='completed'
 		AND m.sequence>(SELECT context_after_sequence FROM users WHERE id=?)
 		ORDER BY m.sequence DESC LIMIT 10`, nodeID, userID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer rows.Close()
-	var turns []provider.Turn
-	var assistants []string
+	var turns []conclusionTurn
 	for rows.Next() {
-		var id string
-		var turn provider.Turn
-		if err := rows.Scan(&id, &turn.Role, &turn.Content); err != nil {
-			return nil, nil, err
-		}
-		if turn.Role == "assistant" {
-			assistants = append(assistants, id)
+		var turn conclusionTurn
+		if err := rows.Scan(&turn.id, &turn.Role, &turn.Content); err != nil {
+			return nil, err
 		}
 		turns = append(turns, turn)
 	}
-	slices.Reverse(turns)
-	return turns, assistants, rows.Err()
+	return turns, rows.Err()
 }
 
 func conclusionExcerpts(ctx context.Context, tx *sql.Tx, nodeID string, material *provider.ConclusionContext) ([]provider.Source, error) {
@@ -110,20 +109,31 @@ func conclusionExcerpts(ctx context.Context, tx *sql.Tx, nodeID string, material
 		if err != nil {
 			return nil, err
 		}
-		material.Excerpts = append(material.Excerpts, trimRunes(item.Text, 500))
+		excerpt := provider.ConclusionPassage{Content: trimRunes(item.Text, 500)}
 		for _, citation := range item.Citations {
-			sources = appendConclusionSource(sources, citation.Source)
+			addConclusionCitation(&excerpt, &sources, citation.Number, citation.Source)
 		}
+		material.Excerpts = append(material.Excerpts, excerpt)
 	}
 	return sources, rows.Err()
 }
 
-func appendConclusionSource(sources []provider.Source, source provider.Source) []provider.Source {
-	if source.ID == "" || len(sources) >= provider.ConclusionSourceLimit ||
-		slices.ContainsFunc(sources, func(item provider.Source) bool { return item.ID == source.ID }) {
-		return sources
+func addConclusionCitation(passage *provider.ConclusionPassage, sources *[]provider.Source, number int, source provider.Source) {
+	if source.ID == "" {
+		return
 	}
-	return append(sources, source)
+	index := slices.IndexFunc(*sources, func(item provider.Source) bool { return item.ID == source.ID })
+	if index == -1 {
+		if len(*sources) >= provider.ConclusionSourceLimit {
+			return
+		}
+		index = len(*sources)
+		*sources = append(*sources, source)
+	}
+	if passage.CitationMap == nil {
+		passage.CitationMap = make(map[int]int)
+	}
+	passage.CitationMap[number] = index + 1
 }
 
 func readConclusionBranch(ctx context.Context, tx *sql.Tx, userID, goalID, nodeID string) (noteNode, error) {
@@ -169,7 +179,15 @@ func SaveStageConclusion(ctx context.Context, db *sql.DB, userID, goalID, nodeID
 		}
 		item.Citations = append(item.Citations, NoteCitation{Number: len(item.Citations) + 1, Source: source})
 	}
-	return appendLearningNoteExcerpt(ctx, tx, node.RootID, "", item)
+	saved, err := appendLearningNoteExcerpt(ctx, tx, node.RootID, "", item)
+	if err != nil {
+		return NoteExcerpt{}, err
+	}
+	saved, err = scanNoteExcerpt(tx.QueryRowContext(ctx, noteExcerptWithOrigin+" WHERE e.step_id=? AND e.id=?", goalID, node.RootID, saved.ID))
+	if err != nil {
+		return NoteExcerpt{}, err
+	}
+	return saved, tx.Commit()
 }
 
 func conclusionSourceByID(ctx context.Context, tx *sql.Tx, userID, nodeID, id string) (provider.Source, error) {
@@ -206,8 +224,8 @@ func LatestStageConclusion(ctx context.Context, db *sql.DB, userID, goalID, node
 	if node.ID != node.RootID {
 		return nil, ErrNoteSelection
 	}
-	item, err := scanNoteExcerpt(tx.QueryRowContext(ctx, `SELECT id,snapshot FROM learning_note_excerpts
-		WHERE step_id=? AND json_type(snapshot,'$.conclusion')='object' ORDER BY rowid DESC LIMIT 1`, node.ID))
+	item, err := scanNoteExcerpt(tx.QueryRowContext(ctx, noteExcerptWithOrigin+
+		" WHERE e.step_id=? AND json_type(e.snapshot,'$.conclusion')='object' ORDER BY e.rowid DESC LIMIT 1", goalID, node.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
