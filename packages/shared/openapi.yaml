@@ -508,7 +508,7 @@ paths:
     put:
       operationId: saveLearningResult
       summary: 确认学习结果并更新对应的结论或自测记录
-      description: 首次提交使用 revision 0。重放相同反馈和状态返回原结果。以旧版本改写新结果时返回 409。选择还需练习会为这一条记录新增或更新薄弱点复习任务。
+      description: 首次提交使用 revision 0。使用旧版本重放相同反馈和状态时返回当前结果。以旧版本改写新结果时返回 409。选择还需练习会为这一条记录新增或更新薄弱点复习任务。使用当前版本再次确认已解决会将关联任务记为已掌握。
       requestBody:
         required: true
         content:

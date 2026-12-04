@@ -127,11 +127,12 @@ func SaveLearningResult(ctx context.Context, db *sql.DB, userID, conversationID,
 	var previous int
 	var reviewID *string
 	if current := draft.Current; current != nil {
-		if current.FeedbackID == feedbackID && current.Status == status &&
-			(status != "needs_practice" || current.ReviewID != nil || revision != current.Revision) {
+		previous, reviewID = current.Revision, current.ReviewID
+		syncReview := (status == "resolved" && reviewID != nil) || (status == "needs_practice" && reviewID == nil)
+		// Only a confirmation of the current revision can update a task after self-assessment.
+		if current.FeedbackID == feedbackID && current.Status == status && (revision != previous || !syncReview) {
 			return current, nil
 		}
-		previous, reviewID = current.Revision, current.ReviewID
 	}
 	if revision != previous {
 		return nil, ErrLearningResultConflict

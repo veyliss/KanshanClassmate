@@ -129,6 +129,7 @@ export function Learn({
   const [resultDialog, setResultDialog] = useState<{ scope: string; feedbackID: string }>()
   const [resultNotice, setResultNotice] = useState('')
   const [conclusionsRevision, setConclusionsRevision] = useState(0)
+  const [reviewRevision, setReviewRevision] = useState(0)
   const activeNotePanel = notePanel?.scope === readingScope ? notePanel : undefined
   const branchRequest = useRef<AbortController | null>(null)
   const branchAttempt = useRef<{ scope: string; value: BranchAttempt } | undefined>(undefined)
@@ -589,7 +590,7 @@ export function Learn({
           </div>}
         </div>}
       </header>
-      {reviewID && <LearningReview key={`${reviewID}:${goal.id}:${nodeID}`} taskID={reviewID} goalID={goal.id} stepID={nodeID}
+      {reviewID && <LearningReview key={`${reviewID}:${goal.id}:${nodeID}:${reviewRevision}`} taskID={reviewID} goalID={goal.id} stepID={nodeID}
         onUnauthorized={onUnauthorized} onQuestion={addReviewQuestion} onResultOrigin={focusOriginalMessage} onExit={() => {
           onExitReview()
           requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
@@ -757,6 +758,7 @@ export function Learn({
           setResultDialog(undefined)
           if (conclusionID) onSelectConclusion(conclusionID)
           setConclusionsRevision(value => value + 1)
+          if (reviewID && saved.review_id === reviewID) setReviewRevision(value => value + 1)
           setResultNotice(saved.review_id && saved.status === 'needs_practice' ? '结果已记回，已加入薄弱点复习。' : `结果已记回，标为${resultLabels[saved.status]}。`)
           void conversationSession.load()
         }} />}

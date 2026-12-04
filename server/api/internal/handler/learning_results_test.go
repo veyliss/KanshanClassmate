@@ -172,6 +172,41 @@ func TestLearningResultKeepsEvidenceInItsOwnConclusionOrQuiz(t *testing.T) {
 		tasks[1].ID != *practice.ReviewID || tasks[1].Status != "mastered" {
 		t.Fatalf("wrong practice list: %+v", tasks)
 	}
+	reviewPath := "/review-tasks/" + *practice.ReviewID
+	reopen := func(revision int) repository.ReviewTask {
+		t.Helper()
+		return payload[repository.ReviewTask](t, call("PUT", reviewPath+"/result", f.owner,
+			map[string]any{"status": "needs_practice", "revision": revision}, "", 200))
+	}
+	readReview := func() repository.ReviewTask {
+		t.Helper()
+		return payload[repository.ReviewTask](t, call("GET", reviewPath, f.owner, nil, "", 200))
+	}
+	reopened := reopen(tasks[1].Revision)
+	put(path, "resolved", saved.Revision-1, 200)
+	if task := readReview(); task.Status != "needs_practice" || task.Revision != reopened.Revision {
+		t.Fatalf("replaying the earlier confirmation changed the reopened task: %+v", task)
+	}
+	reconfirmed := payload[repository.LearningResult](t, put(path, "resolved", saved.Revision, 200))
+	mastered := readReview()
+	if mastered.Status != "mastered" || mastered.Revision != reopened.Revision+1 ||
+		reconfirmed.ReviewID == nil || *reconfirmed.ReviewID != mastered.ID || reconfirmed.Revision != saved.Revision+1 {
+		t.Fatalf("fresh confirmation should mark the same review task mastered: result %+v, task %+v", reconfirmed, mastered)
+	}
+	put(path, "resolved", saved.Revision, 200)
+	if replayed := readReview(); replayed.Revision != mastered.Revision {
+		t.Fatalf("retry changed the review task version: %+v", replayed)
+	}
+	refreshed := payload[repository.LearningResultDraft](t, call("GET", path, f.owner, nil, "", 200))
+	tasks = payload[[]repository.ReviewTask](t, call("GET", "/review-tasks", f.owner, nil, "", 200))
+	if refreshed.Current == nil || refreshed.Current.Revision != reconfirmed.Revision || len(tasks) != 2 {
+		t.Fatalf("refresh should return one current result and keep the existing review list: %+v, %+v", refreshed, tasks)
+	}
+	reopenedAgain := reopen(mastered.Revision)
+	put(path, "resolved", saved.Revision, 200)
+	if task := readReview(); task.Status != "needs_practice" || task.Revision != reopenedAgain.Revision {
+		t.Fatalf("replaying the latest confirmation should not undo a later self-assessment: %+v", task)
+	}
 	call("POST", chatPath, f.owner, map[string]string{"step_id": root, "content": "再出一道题", "excerpt_id": excerpt.ID}, "quiz-2", 200)
 	secondQuiz := getReply("quiz-2")
 	call("POST", chatPath, f.owner, map[string]string{"step_id": root, "content": answer, "evidence_for_id": secondQuiz.ID}, "answer-2", 200)
