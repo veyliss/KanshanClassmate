@@ -468,21 +468,23 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
                     onContinueConclusion({ ...item, conclusion: item.conclusion })
                   }}><Icon name="arrowRight" size={14} />从这里继续</button>
               </div>}
-              <Sources sources={item.citations.map(value => value.source)} numbers={item.citations.map(value => value.number)} />
               {!item.conclusion && <MissingCitations content={item.text} kept={item.citations.map(value => value.number)} />}
-              <div className="learning-note-excerpt-links">
+              <div className="learning-note-entry-footer">
                 {!item.conclusion && <button type="button" className="learning-note-entry-action" disabled={sending} onClick={() => askAboutExcerpt(item)}>
                   <Icon name="pencil" size={14} />用这段自测
                 </button>}
-                {item.origin.kind === 'branch' && <button type="button" className="learning-note-link" onClick={() => visit(item.origin)}>查看来源分支笔记</button>}
-                {item.origin.card_id && <button type="button" className="learning-note-link" onClick={() => visit(item.origin, true)}>查看原卡片</button>}
-                {item.origin.message_id && <button type="button" className="learning-note-link"
-                  onClick={() => visit(item.conclusion ? { ...item.origin, kind: 'message' } : item.origin)}>{item.conclusion ? '回看原提问' : '定位原消息'}</button>}
-                {branch && <button type="button" className="learning-note-link" disabled={sending} onClick={() => selectForCarry(item)}>带回主线</button>}
-                {removing !== item.id && <button type="button" className="learning-note-link learning-note-remove" data-remove-excerpt
-                  disabled={sending || editor.saving} onClick={() => { setRemoving(item.id); setActionError('') }}>
-                  {item.conclusion ? '移除结论' : '移除摘录'}
-                </button>}
+                <Sources sources={item.citations.map(value => value.source)} numbers={item.citations.map(value => value.number)} />
+                <div className="learning-note-excerpt-links">
+                  {item.origin.kind === 'branch' && <button type="button" className="learning-note-link" onClick={() => visit(item.origin)}>查看来源分支笔记</button>}
+                  {item.origin.card_id && <button type="button" className="learning-note-link" onClick={() => visit(item.origin, true)}>查看原卡片</button>}
+                  {item.origin.message_id && <button type="button" className="learning-note-link"
+                    onClick={() => visit(item.conclusion ? { ...item.origin, kind: 'message' } : item.origin)}>{item.conclusion ? '回看原提问' : '定位原消息'}</button>}
+                  {branch && <button type="button" className="learning-note-link" disabled={sending} onClick={() => selectForCarry(item)}>带回主线</button>}
+                  {removing !== item.id && <button type="button" className="learning-note-link learning-note-remove" data-remove-excerpt
+                    disabled={sending || editor.saving} onClick={() => { setRemoving(item.id); setActionError('') }}>
+                    {item.conclusion ? '移除结论' : '移除摘录'}
+                  </button>}
+                </div>
               </div>
               {removing === item.id && <div className="learning-note-remove-confirm" role="group" aria-label={item.conclusion ? '确认移除结论' : '确认移除摘录'}>
                 <p>从这份笔记移除这条{item.conclusion ? '结论' : '摘录'}？</p>
