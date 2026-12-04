@@ -1,17 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { APIError, errorMessage, getSessionRevision, sourceURL, subscribeSessionReset } from './api'
+import { APIError, errorMessage, getSessionRevision, subscribeSessionReset } from './api'
 import { readZhida, zhidaQuestionLimit } from './exploreApi'
 import { Icon } from './Icon'
-import './explore.css'
+import { ZhidaAnswer } from './ZhidaAnswer'
 
 type Turn = { question: string; text: string; status: 'asking' | 'complete' | 'stopped' | 'failed'; error?: string }
-
-const answerComponents: Components = {
-  a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer" data-learning-source>{children}</a> : <span>{children}</span>,
-  table: ({ children }) => <div className="zhida-table" role="region" aria-label="回答中的表格，可横向滚动" tabIndex={0}><table>{children}</table></div>,
-}
 
 export function Zhida({ onBack, onUnauthorized }: {
   onBack: () => void
@@ -91,10 +84,7 @@ export function Zhida({ onBack, onUnauthorized }: {
     {turn && <section className="zhida-answer" aria-label="知乎直答回答" aria-busy={asking}>
       {turn.text.trim() && <h2 className="zhida-source"><Icon name="chat" size={16} />由知乎直答生成</h2>}
       {turn.question !== question && <p className="zhida-asked">{turn.question}</p>}
-      {turn.text.trim() && <div className="zhida-response">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']} components={answerComponents}
-          urlTransform={url => sourceURL(url) || ''}>{turn.text}</ReactMarkdown>
-      </div>}
+      {turn.text.trim() && <ZhidaAnswer text={turn.text} />}
       {asking && <p className="zhida-status" role="status"><span className="loading-mark" />知乎直答正在回答…</p>}
       {turn.status === 'complete' && <p className="visually-hidden" role="status">回答已生成。</p>}
       {turn.status === 'stopped' && <p className="zhida-status" role="status">已停止回答。</p>}

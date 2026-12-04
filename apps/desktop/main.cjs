@@ -25,6 +25,12 @@ let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 const petPanelName = 'kanshan-pet-panel'
 const petCalloutName = 'kanshan-pet-callout'
+const webPreferences = {
+  preload: path.join(__dirname, 'preload.cjs'),
+  nodeIntegration: false,
+  contextIsolation: true,
+  sandbox: true,
+}
 
 function sourceURL(value) {
   if (typeof value !== 'string' || /[\u0000-\u0020\u007f\\]/.test(value)) return
@@ -50,12 +56,7 @@ function makeWindow(options) {
   const window = new BrowserWindow({
     ...options,
     show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-    },
+    webPreferences,
   })
   const preventNavigation = event => {
     if (!URL.canParse(event.url) || new URL(event.url).origin !== origin) event.preventDefault()
@@ -70,6 +71,7 @@ function makeWindow(options) {
           parent: window, show: false, width: 300, height: 312, skipTaskbar: true, alwaysOnTop: true,
           frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
           resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+          webPreferences,
         },
       }
     }
@@ -211,6 +213,16 @@ function arrangePet(expanded, fitToScreen = false) {
   pet.webContents.send('pet:layout', petLayout)
 }
 
+function collapsePetOnBlur() {
+  const window = pet
+  if (!window || !petLayout.expanded) return
+  // Allow native focus to settle when the pointer moves between the pet and its panel.
+  setImmediate(() => {
+    if (pet !== window || !petLayout.expanded || pet.isFocused() || petPanel?.isFocused()) return
+    arrangePet(false)
+  })
+}
+
 function registerPetPanel(window, { frameName, url }) {
   if ((frameName !== petPanelName && frameName !== petCalloutName) || url !== 'about:blank') return
   petPanel = window
@@ -220,6 +232,7 @@ function registerPetPanel(window, { frameName, url }) {
   window.webContents.on('will-frame-navigate', denyNavigation)
   window.webContents.on('will-redirect', denyNavigation)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.on('blur', collapsePetOnBlur)
   window.on('closed', () => {
     if (petPanel !== window) return
     petPanel = undefined
@@ -338,6 +351,7 @@ function openPet() {
       if (!petWalk) arrangePet(petLayout.expanded, true)
     }, 180)
   })
+  pet.on('blur', collapsePetOnBlur)
   pet.on('closed', () => {
     clearTimeout(petMoveTimer)
     finishPetWalk(false)
@@ -370,10 +384,11 @@ function setCompanionState(state) {
   if (pet && !pet.isDestroyed()) pet.webContents.send('pet:companion-state', state)
 }
 
-function fromWindow(event, window) {
+function fromWindow(event, window, allowBlank = false) {
   const frame = event.senderFrame
-  return window && !window.isDestroyed() && event.sender === window.webContents && frame &&
-    frame === window.webContents.mainFrame && URL.canParse(frame.url) && new URL(frame.url).origin === origin
+  if (!window || window.isDestroyed() || !frame || event.sender !== window.webContents || frame !== window.webContents.mainFrame) return false
+  if (allowBlank) return (!frame.url || frame.url === 'about:blank') && frame.origin === origin
+  return URL.canParse(frame.url) && new URL(frame.url).origin === origin
 }
 
 app.whenReady().then(() => {
@@ -411,9 +426,11 @@ app.whenReady().then(() => {
     if (fromWindow(event, workspace) && companionStates.has(state)) setCompanionState(state)
   })
   ipcMain.on('workspace:open-source', (event, value) => {
-    if (!fromWindow(event, workspace)) return
+    const window = fromWindow(event, workspace) ? workspace : fromWindow(event, pet) ? pet
+      : panelInteractive && fromWindow(event, petPanel, true) ? petPanel : undefined
+    if (!window) return
     const source = sourceURL(value)
-    if (source) openExternalSource(workspace, source)
+    if (source) openExternalSource(window, source)
   })
   ipcMain.on('pet:request-companion-state', event => {
     if (fromWindow(event, pet)) event.sender.send('pet:companion-state', companionState)

@@ -1,12 +1,18 @@
-import { api, checkedFetch, getSessionRevision, SessionChangedError } from './api'
+import { api, checkedFetch, getSessionRevision, SessionChangedError, type Source } from './api'
 import { readEventStream } from './stream'
 
 export type HotTopic = { id: string; rank: number; title: string; excerpt: string; url: string }
 export const zhidaQuestionLimit = 2000
+export const exploreSearchLimit = 200
 
 export async function listHotTopics(signal: AbortSignal) {
   const result = await api<{ topics: HotTopic[] }>('/explore/hot-topics', { signal })
   return result.topics
+}
+
+export async function searchExplore(query: string, signal: AbortSignal) {
+  const response = await api<{ sources: Source[] }>('/explore/search', { method: 'POST', signal, body: JSON.stringify({ query }) })
+  return response.sources
 }
 
 export async function readZhida(question: string, signal: AbortSignal, onText: (text: string) => void) {

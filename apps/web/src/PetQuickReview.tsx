@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { api, APIError, errorMessage, getSessionRevision, readSessionResource, restoreSession, subscribeSessionReset } from './api'
 import type { KnowledgeCard, KnowledgeCardSummary } from './api'
 import { Icon } from './Icon'
@@ -6,26 +6,27 @@ import { Markdown } from './Markdown'
 import { useCountdown } from './PetFocus'
 
 const reviewLength = 30_000
-type Round = { card: KnowledgeCardSummary; deadline: number; session: number }
+export type PetReviewRound = { card: KnowledgeCardSummary; deadline: number; session: number; flipped: boolean }
 type Deck = { cards: KnowledgeCardSummary[]; session: number }
 
-export function PetQuickReview({ openWorkspace }: { openWorkspace: () => void }) {
+export function PetQuickReview({ round, setRound, openWorkspace }: {
+  round: PetReviewRound | null
+  setRound: Dispatch<SetStateAction<PetReviewRound | null>>
+  openWorkspace: () => void
+}) {
   const [deck, setDeck] = useState<Deck | null>(null)
   const listRequest = useRef<AbortController | null>(null)
   const [listError, setListError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const [round, setRound] = useState<Round | null>(null)
-  const [flipped, setFlipped] = useState(false)
   const [answer, setAnswer] = useState<KnowledgeCard | null>(null)
   const [answerError, setAnswerError] = useState('')
   const [answerAttempt, setAnswerAttempt] = useState(0)
-  const remaining = useCountdown(!flipped && round ? round.deadline : null)
+  const flipped = round?.flipped ?? false
+  const remaining = useCountdown(round && !flipped ? round.deadline : null)
   const cards = deck?.cards
 
   useEffect(() => subscribeSessionReset(() => {
     setDeck(null)
-    setRound(null)
-    setFlipped(false)
     setAnswer(null)
     setListError('')
     setAnswerError('')
@@ -41,8 +42,12 @@ export function PetQuickReview({ openWorkspace }: { openWorkspace: () => void })
       try {
         const { data, session } = await readSessionResource<KnowledgeCardSummary[]>('/knowledge-cards', request.signal)
         if (request.signal.aborted) return
-        if (session === getSessionRevision()) setDeck({ cards: data, session })
-        else setAttempt(value => value + 1)
+        if (session !== getSessionRevision()) {
+          setAttempt(value => value + 1)
+          return
+        }
+        setDeck({ cards: data, session })
+        setRound(current => current?.session === session && !data.some(card => card.id === current.card.id) ? null : current)
       } catch (cause) {
         if (!request.signal.aborted) setListError(errorMessage(cause))
       } finally {
@@ -54,10 +59,10 @@ export function PetQuickReview({ openWorkspace }: { openWorkspace: () => void })
       request.abort()
       if (listRequest.current === request) listRequest.current = null
     }
-  }, [attempt])
+  }, [attempt, setRound])
 
   useEffect(() => {
-    if (!flipped || !round || round.session !== getSessionRevision()) return
+    if (!round?.flipped || round.session !== deck?.session || round.session !== getSessionRevision()) return
     const request = new AbortController()
     const current = () => !request.signal.aborted && round.session === getSessionRevision()
     setAnswerError('')
@@ -67,8 +72,7 @@ export function PetQuickReview({ openWorkspace }: { openWorkspace: () => void })
       if (!current()) return
       if (cause instanceof APIError && cause.status === 404) {
         setDeck(null)
-        setRound(null)
-        setFlipped(false)
+        setRound(current => current === round ? null : current)
         setAnswer(null)
         setAttempt(value => value + 1)
         return
@@ -77,16 +81,15 @@ export function PetQuickReview({ openWorkspace }: { openWorkspace: () => void })
       try { await restoreSession(cause) } catch (failure) { if (current()) setAnswerError(errorMessage(failure)) }
     })
     return () => request.abort()
-  }, [answerAttempt, flipped, round])
+  }, [answerAttempt, deck?.session, round, setRound])
 
   function draw() {
     if (!deck?.cards.length || deck.session !== getSessionRevision()) return
     const choices = deck.cards.length > 1 ? deck.cards.filter(card => card.id !== round?.card.id) : deck.cards
     const card = choices[Math.floor(Math.random() * choices.length)]
-    setFlipped(false)
     setAnswer(null)
     setAnswerError('')
-    setRound({ card, deadline: Date.now() + reviewLength, session: deck.session })
+    setRound({ card, deadline: Date.now() + reviewLength, session: deck.session, flipped: false })
   }
 
   return <div className="pet-feature">
@@ -111,7 +114,7 @@ export function PetQuickReview({ openWorkspace }: { openWorkspace: () => void })
             : answerError ? <p role="alert">{answerError}</p> : <p role="status">正在翻面…</p>)}
         </div>
         <div className="pet-feature-actions">
-          {!flipped && <button type="button" className="pet-feature-primary" onClick={() => setFlipped(true)}>翻面核对</button>}
+          {!flipped && <button type="button" className="pet-feature-primary" onClick={() => setRound({ ...round, flipped: true })}>翻面核对</button>}
           {flipped && answerError && <button type="button" onClick={() => setAnswerAttempt(value => value + 1)}>重试读取</button>}
           <button type="button" onClick={draw}>再抽一张</button>
         </div>
