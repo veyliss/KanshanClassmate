@@ -122,7 +122,7 @@ test('intentionally pausing still allows an idempotent retry in the original sta
   const conversation = new LearningConversation('example', async error => { throw error })
   t.after(() => conversation.dispose())
   await conversation.load()
-  const requestID = conversation.send('第一个问题', 'stage-a', () => {}, undefined, 'old-assistant-reply')
+  const requestID = conversation.send('第一个问题', 'stage-a', () => {}, { replyToID: 'old-assistant-reply' })
   first.event('delta', { text: '没有讲完的部分' })
   await when(conversation, state => state.messages.at(-1).content === '没有讲完的部分')
   conversation.pause()
@@ -131,11 +131,35 @@ test('intentionally pausing still allows an idempotent retry in the original sta
 
   const original = paused.messages[0]
   assert.equal(original.reply_to_id, 'old-assistant-reply')
-  assert.equal(conversation.send(original.content, 'stage-b', () => {}, original, 'unrelated-reply'), requestID)
+  assert.equal(conversation.send(original.content, 'stage-b', () => {}, { retry: original, replyToID: 'unrelated-reply' }), requestID)
   const finished = await completeReply(conversation, requestID, retry, '完整的回答')
   assert.deepEqual(requests[1], requests[0])
   assert.equal(finished.messages.length, 2)
   assert.equal(finished.messages.at(-1).content, '完整的回答')
+})
+
+test('resending an unacknowledged quiz keeps one turn and the original excerpt', { timeout: 2000 }, async t => {
+  const retry = replyStream()
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (init.method !== 'POST') return Response.json([])
+    requests.push({ key: init.headers['Idempotency-Key'], input: JSON.parse(init.body) })
+    return requests.length === 1 ? Response.json({ message: '未能接收请求' }, { status: 503 }) : retry.response
+  })
+  const conversation = new LearningConversation('example', async error => { throw error })
+  t.after(() => conversation.dispose())
+  await conversation.load()
+  const options = { requestID: 'quiz-request', excerptID: 'original-excerpt' }
+  assert.equal(conversation.send('请出一道题', 'stage-a', () => {}, options), options.requestID)
+  const failed = await when(conversation, state => state.activeRequest === null)
+  assert.equal(failed.messages[0].id, 'quiz-request-user')
+  assert.equal(failed.messages[0].excerpt_id, options.excerptID)
+  assert.equal(conversation.send('请出一道题', 'stage-a', () => {}, options), options.requestID)
+  const finished = await completeReply(conversation, options.requestID, retry, '谁应该关闭通道？')
+  assert.deepEqual(requests, Array(2).fill({
+    key: options.requestID, input: { step_id: 'stage-a', content: '请出一道题', excerpt_id: options.excerptID },
+  }))
+  assert.equal(finished.messages.length, 2)
 })
 
 test('disposing the workspace cancels its request and ignores late reply data', { timeout: 2000 }, async t => {

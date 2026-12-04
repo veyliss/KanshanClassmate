@@ -350,7 +350,7 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
   function askAboutExcerpt(item: NoteExcerpt) {
     if (sending) return
     if (onExcerptQuestion(item)) dismiss()
-    else setActionError('提问框的草稿太长。精简草稿后再加入这段摘录。')
+    else setActionError('请先继续或退出当前自测。')
   }
 
   const status = editor.saving ? '正在保存…' : editor.conflict ? '有版本冲突' : editor.saveError ? '保存失败'

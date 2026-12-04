@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, errorMessage, type ConclusionDetails, type ConclusionDraft, type LearningNote, type StageConclusion } from './api'
 import { Icon } from './Icon'
 import { Sources } from './Sources'
+import { studyStorageKey } from './recentLessons'
+import { readStudyDraft, saveStudyDraft } from './studyDrafts'
 import './stage-conclusions.css'
 
 type Unauthorized = (error: unknown) => Promise<void>
@@ -71,7 +73,18 @@ export function StageConclusionSummary({ goalID, stepID, selectedID, revision, d
   </section>
 }
 
-export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnauthorized, onClose, onSaved }: {
+type ConclusionEditor = { draft: ConclusionDraft; selected: string[] }
+
+function readConclusionDraft(key: string) {
+  const saved = readStudyDraft<ConclusionEditor>(key)
+  if (typeof saved?.draft?.text === 'string' && typeof saved.draft.next_step === 'string' &&
+    (saved.draft.status === 'resolved' || saved.draft.status === 'pending') &&
+    Array.isArray(saved.draft.sources) && saved.draft.sources.every(source => typeof source?.id === 'string') &&
+    Array.isArray(saved.selected)) return saved
+}
+
+export function ConclusionDraftDialog({ userID, goalID, branchID, branchTitle, onUnauthorized, onClose, onSaved }: {
+  userID: string
   goalID: string
   branchID: string
   branchTitle: string
@@ -80,14 +93,22 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
   onSaved: (saved: StageConclusion) => void
 }) {
   const path = notePath(goalID, branchID) + '/conclusions'
+  const draftKey = studyStorageKey(userID, `conclusion.${goalID}.${branchID}`)
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
-  const [draft, setDraft] = useState<ConclusionDraft>()
-  const [selected, setSelected] = useState<string[]>([])
-  const [busy, setBusy] = useState<'draft' | 'save' | ''>('draft')
+  const [editor, setEditor] = useState(() => readConclusionDraft(draftKey))
+  const draft = editor?.draft
+  const selected = editor?.selected ?? []
+  const [busy, setBusy] = useState<'draft' | 'save' | ''>(editor ? '' : 'draft')
   const [problem, setProblem] = useState('')
   const heading = useId()
   const selectedSources = draft?.sources.filter(source => selected.includes(source.id)) ?? []
+
+  function update(next: ConclusionDraft, sources = selected) {
+    const saved = { draft: next, selected: sources }
+    setEditor(saved)
+    saveStudyDraft(draftKey, saved)
+  }
 
   async function run(action: 'draft' | 'save') {
     if (request.current || (action === 'save' && (!draft?.text.trim() || !draft.next_step.trim()))) return
@@ -99,8 +120,7 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
       if (action === 'draft') {
         const result = await api<ConclusionDraft>(path + '/draft', { method: 'POST', signal: controller.signal })
         if (!controller.signal.aborted) {
-          setDraft(result)
-          setSelected(result.sources.map(source => source.id))
+          update(result, result.sources.map(source => source.id))
         }
       } else if (draft) {
         const saved = await api<StageConclusion>(path, {
@@ -111,6 +131,7 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
           }),
         })
         if (!controller.signal.aborted) {
+          saveStudyDraft(draftKey)
           dialog.current?.close()
           onSaved(saved)
         }
@@ -130,9 +151,9 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
-    const start = requestAnimationFrame(() => void run('draft'))
+    const start = draft ? undefined : requestAnimationFrame(() => void run('draft'))
     return () => {
-      cancelAnimationFrame(start)
+      if (start !== undefined) cancelAnimationFrame(start)
       request.current?.abort()
       request.current = null
       element?.close()
@@ -163,31 +184,32 @@ export function ConclusionDraftDialog({ goalID, branchID, branchTitle, onUnautho
         <fieldset disabled={busy === 'save'}>
           <legend>当前状态</legend>
           {(['resolved', 'pending'] as const).map(status => <label key={status}>
-            <input type="radio" name="conclusion-status" checked={draft.status === status} onChange={() => setDraft({ ...draft, status })} />
+            <input type="radio" name="conclusion-status" checked={draft.status === status} onChange={() => update({ ...draft, status })} />
             {statusLabels[status]}
           </label>)}
         </fieldset>
         <label className="learning-note-label">{draft.status === 'resolved' ? '我确认的结论' : '我还要验证的问题'}
           <textarea rows={4} disabled={busy === 'save'} value={draft.text} onChange={event => {
-            if ([...event.target.value].length <= textLimit) setDraft({ ...draft, text: event.target.value })
+            if ([...event.target.value].length <= textLimit) update({ ...draft, text: event.target.value })
           }} />
         </label>
         <label className="learning-note-label">回到阶段后的下一步
           <textarea rows={2} disabled={busy === 'save'} value={draft.next_step} onChange={event => {
-            if ([...event.target.value].length <= nextLimit) setDraft({ ...draft, next_step: event.target.value })
+            if ([...event.target.value].length <= nextLimit) update({ ...draft, next_step: event.target.value })
           }} />
         </label>
         {!!draft.sources.length && <fieldset className="learning-note-citations conclusion-draft-sources" disabled={busy === 'save'}>
           <legend>保留的出处</legend>
           {draft.sources.map(source => <label key={source.id}>
             <input type="checkbox" checked={selected.includes(source.id)} onChange={event =>
-              setSelected(event.target.checked ? [...selected, source.id] : selected.filter(id => id !== source.id))} />
+              update(draft, event.target.checked ? [...selected, source.id] : selected.filter(id => id !== source.id))} />
             <span>{source.title}</span>
           </label>)}
           <Sources sources={selectedSources} />
         </fieldset>}
         <div className="learning-note-actions">
-          <button type="button" disabled={busy === 'save'} onClick={close}>取消</button>
+          <button type="button" disabled={busy === 'save'} onClick={close}>稍后继续</button>
+          <button type="button" disabled={busy === 'save'} onClick={() => { saveStudyDraft(draftKey); close() }}>放弃草稿</button>
           <button type="submit" className="primary" disabled={!!busy || !draft.text.trim() || !draft.next_step.trim()}>
             {busy === 'save' ? '正在带回…' : '确认带回主线'}
           </button>

@@ -4,12 +4,22 @@ import { readReply } from './stream'
 type Snapshot = {
   messages: Message[]
   loading: boolean
+  historyLoaded: boolean
   activeRequest: string | null
   recovering: boolean
   error: string
   errorStepID?: string
   emptySourcesFor: string | null
   companionState: CompanionState | null
+}
+
+export type SendOptions = {
+  retry?: Message
+  requestID?: string
+  isBranch?: boolean
+  replyToID?: string
+  conclusionID?: string
+  excerptID?: string
 }
 
 const companionStates = new Set<CompanionState>(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
@@ -27,7 +37,7 @@ function restoreTranscript(saved: Message[], local: Message[]) {
 // The workspace owns the conversation. Chat panes can subscribe and unmount without stopping a reply.
 export class LearningConversation {
   private snapshot: Snapshot = {
-    messages: [], loading: true, activeRequest: null, recovering: false, error: '', emptySourcesFor: null, companionState: null,
+    messages: [], loading: true, historyLoaded: false, activeRequest: null, recovering: false, error: '', emptySourcesFor: null, companionState: null,
   }
   private listeners = new Set<() => void>()
   private history: AbortController | null = null
@@ -61,7 +71,7 @@ export class LearningConversation {
     if (this.snapshot.error && !this.snapshot.messages.length) this.publish({ loading: true, error: '' })
     try {
       const saved = await api<Message[]>(this.path, { signal: controller.signal })
-      if (current()) this.publish({ messages: restoreTranscript(saved, this.snapshot.messages), error: '' })
+      if (current()) this.publish({ messages: restoreTranscript(saved, this.snapshot.messages), historyLoaded: true, error: '' })
     } catch (cause) {
       if (current()) await this.reportError(cause, current)
     } finally {
@@ -70,13 +80,15 @@ export class LearningConversation {
     }
   }
 
-  send(content: string, stepID: string, onRestCommitted: () => void, retry?: Message, replyToID?: string, isBranch?: boolean, conclusionID?: string) {
+  send(content: string, stepID: string, onRestCommitted: () => void, options: SendOptions = {}) {
+    const { retry, replyToID, isBranch, conclusionID, excerptID } = options
     const text = content.trim()
     if (!text || this.disposed || this.reply || this.snapshot.loading) return
-    const requestID = retry?.request_id ?? crypto.randomUUID()
+    const requestID = retry?.request_id ?? options.requestID ?? crypto.randomUUID()
     const input: ReplyInput = {
       content: retry?.content ?? text, step_id: retry ? retry.step_id : stepID, reply_to_id: retry ? retry.reply_to_id : replyToID,
       conclusion_id: retry ? retry.conclusion_id : conclusionID,
+      excerpt_id: retry ? retry.excerpt_id : excerptID,
     }
     const controller = new AbortController()
     this.reply = controller
@@ -86,8 +98,8 @@ export class LearningConversation {
       is_branch: retry?.is_branch ?? isBranch,
     }
     const assistant: Message = { ...user, id: `${requestID}-assistant`, role: 'assistant', content: '', status: 'streaming',
-      reply_to_id: undefined, conclusion_id: undefined }
-    const messages = retry
+      reply_to_id: undefined, conclusion_id: undefined, excerpt_id: undefined }
+    const messages = this.snapshot.messages.some(item => item.request_id === requestID)
       ? this.snapshot.messages.map(item => item.request_id === requestID && item.role === 'assistant' ? { ...assistant, id: item.id, created_at: item.created_at } : item)
       : [...this.snapshot.messages, user, assistant]
     this.publish({ messages, activeRequest: requestID, companionState: 'thinking', error: '', errorStepID: undefined, emptySourcesFor: null })
@@ -166,6 +178,7 @@ export class LearningConversation {
       const completed = saved.find(item => item.request_id === requestID && item.role === 'assistant' && item.status === 'completed')
       this.publish({
         messages: restoreTranscript(saved, this.snapshot.messages),
+        historyLoaded: true,
         ...(completed && { error: '', companionState: replyState(completed) }),
       })
       if (completed?.companion_state === 'sleepy') onRestCommitted()

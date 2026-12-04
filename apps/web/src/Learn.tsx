@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type NoteExcerpt, type NoteOrigin, type StageConclusion, type Step } from './api'
-import type { LearningConversation } from './LearningConversation'
+import type { LearningConversation, SendOptions } from './LearningConversation'
 import { Icon } from './Icon'
 import { ChatComposer, learningPrompts } from './ChatComposer'
 import { MascotMark, ReplySignature } from './MascotMark'
@@ -16,6 +16,7 @@ import { BranchNavigator, BranchTrail } from './LearningBranches'
 import { saveRecentBranch, studyStorageKey } from './recentLessons'
 import { LearningNotes, type NoteLocation, type NoteQuote } from './LearningNotes'
 import { ConclusionDraftDialog, StageConclusionSummary } from './StageConclusions'
+import { readStudyDraft, saveStudyDraft } from './studyDrafts'
 import './learn.css'
 
 type Props = {
@@ -70,6 +71,13 @@ function readDraft(key: string, storageKey: string) {
   } catch { return { text: '', replyToID: null } }
 }
 
+type QuizDraft = { excerptID: string; title: string; preview: string; prompt: string; requestID?: string }
+type BranchAttempt = { signature: string; key: string }
+
+function branchFirstRequestID(branchID: string) {
+  return `branch-first:${branchID}`
+}
+
 function contextualPrompts(content: string) {
   const lines = content.split(/\r?\n/).map(line => line.trim())
   const hasDiagram = lines.some(line => /^(?:`{3,}|~{3,})\s*flow$/.test(line) || parseArrowFlow(line))
@@ -87,14 +95,22 @@ export function Learn({
   selectedConclusionID, onConclusionSaved, noteLocation, onOpenNote, onNoteLocationHandled,
 }: Props) {
   const knowledge = useKnowledgeCards(goal.id, onUnauthorized)
-  const { messages, loading, activeRequest, recovering, error, errorStepID, emptySourcesFor, companionState } =
+  const { messages, loading, historyLoaded, activeRequest, recovering, error, errorStepID, emptySourcesFor, companionState } =
     useSyncExternalStore(conversationSession.subscribe, conversationSession.getSnapshot)
   const streaming = activeRequest !== null
   const nodeID = branch?.id ?? step.id
   const readingScope = `${goal.conversation_id}.${nodeID}`
   const draftKey = `kanshan.draft.${readingScope}`
   const durableDraftKey = studyStorageKey(readingPositions.userID, `draft.${readingScope}`)
+  const quizKey = studyStorageKey(readingPositions.userID, `quiz.${readingScope}`)
+  const branchAttemptKey = studyStorageKey(readingPositions.userID, `branch-attempt.${readingScope}`)
   const [{ text: draft, replyToID }, setDraft] = useState(() => readDraft(draftKey, durableDraftKey))
+  const [quiz, setQuiz] = useState(() => ({ key: quizKey, draft: readStudyDraft<QuizDraft>(quizKey) }))
+  const quizDraft = quiz.key === quizKey ? quiz.draft : undefined
+  const quizRequestID = quizDraft?.requestID
+  const quizAdmitted = !!quizRequestID && messages.some(message => message.request_id === quizRequestID &&
+    message.role === 'user' && message.id !== `${quizRequestID}-user`)
+  const editingQuiz = !quizAdmitted && (!quizRequestID || activeRequest !== quizRequestID) ? quizDraft : undefined
   const [filter, setFilter] = useState<{ scope: string; allSteps: boolean }>()
   const allSteps = !branch && (filter?.scope === readingScope ? filter.allSteps : readingPositions.get(readingScope)?.allSteps ?? false)
   const positionKey = allSteps ? 'allPosition' : 'stagePosition'
@@ -111,7 +127,7 @@ export function Learn({
   const [conclusionsRevision, setConclusionsRevision] = useState(0)
   const activeNotePanel = notePanel?.scope === readingScope ? notePanel : undefined
   const branchRequest = useRef<AbortController | null>(null)
-  const branchAttempt = useRef<{ signature: string; key: string } | null>(null)
+  const branchAttempt = useRef<{ scope: string; value: BranchAttempt } | undefined>(undefined)
   const lastFocus = useRef<string | undefined>(undefined)
   const conversation = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
@@ -146,12 +162,22 @@ export function Learn({
     setBranchError('')
     setOpeningBranch(false)
     setConclusionDraftScope(undefined)
-    branchAttempt.current = null
     return () => {
       branchRequest.current?.abort()
       branchRequest.current = null
     }
   }, [draftKey, durableDraftKey])
+
+  useEffect(() => {
+    setQuiz({ key: quizKey, draft: readStudyDraft<QuizDraft>(quizKey) })
+  }, [quizKey])
+
+  useEffect(() => {
+    if (quizAdmitted) {
+      saveStudyDraft(quizKey)
+      setQuiz({ key: quizKey, draft: undefined })
+    }
+  }, [quizAdmitted, quizKey])
 
   const branchCount = branch?.branch_count ?? step.branch_count ?? 0
   useEffect(() => {
@@ -318,18 +344,22 @@ export function Learn({
     if (container) container.scrollTop = container.scrollHeight
   }
 
-  function send(content: string, retry?: Message, reference?: string, conclusionID?: string) {
+  function send(content: string, options: SendOptions = {}) {
     if (branchRequest.current) return
-    const request = conversationSession.send(content, nodeID, onRestCommitted, retry, reference, !!branch, conclusionID)
+    const request = conversationSession.send(content, nodeID, onRestCommitted, { ...options, isBranch: !!branch })
     if (!request) return
-    entrance.current = { request, scope: draftKey, question: !retry }
+    entrance.current = { request, scope: draftKey, question: !options.retry }
     followLatest()
-    if (!retry && !conclusionID && content.trim() === draft.trim()) updateDraft('')
+    return request
+  }
+
+  function sendQuestion() {
+    if (send(draft, { replyToID: replyToID ?? undefined })) updateDraft('')
   }
 
   function continueFromConclusion(item: StageConclusion) {
     const prompt = item.conclusion.status === 'pending' ? '从阶段结论继续验证这个问题。' : '沿着这条阶段结论继续学习。'
-    send(prompt, undefined, undefined, item.id)
+    send(prompt, { conclusionID: item.id })
   }
 
   async function openQuestionBranch(input: BranchInput) {
@@ -337,24 +367,28 @@ export function Learn({
     const question = 'question' in input ? input.question.trim() : undefined
     if (question !== undefined && (!question || streaming || loading)) return
     if (conversation.current) rememberReading(conversation.current)
-    const signature = JSON.stringify(input)
-    if (branchAttempt.current?.signature !== signature) branchAttempt.current = { signature, key: crypto.randomUUID() }
+    const branchInput = question !== undefined ? { question } : input
+    const signature = JSON.stringify(branchInput)
+    const saved = branchAttempt.current?.scope === branchAttemptKey ? branchAttempt.current.value : readStudyDraft<BranchAttempt>(branchAttemptKey)
+    const attempt = saved?.signature === signature && typeof saved.key === 'string' ? saved : { signature, key: crypto.randomUUID() }
+    branchAttempt.current = { scope: branchAttemptKey, value: attempt }
+    saveStudyDraft(branchAttemptKey, attempt)
     const controller = new AbortController()
     branchRequest.current = controller
     setOpeningBranch(true)
     setBranchError('')
     try {
-      const location = await createBranch(goal.id, nodeID, input, branchAttempt.current.key, controller.signal)
+      const location = await createBranch(goal.id, nodeID, branchInput, attempt.key, controller.signal)
       if (controller.signal.aborted) return
       if (question) {
-        const started = conversationSession.send(question, location.id, onRestCommitted, undefined, undefined, true)
-        if (!started) {
-          const storage = studyStorageKey(readingPositions.userID, `draft.${goal.conversation_id}.${location.id}`)
-          try { localStorage.setItem(storage, JSON.stringify({ text: question })) } catch { /* The branch title still preserves the question. */ }
-        }
+        conversationSession.send(location.title, location.id, onRestCommitted, {
+          isBranch: true, requestID: branchFirstRequestID(location.id),
+        })
         if ('question' in input && composerInput.current?.value === input.question) updateDraft('')
       }
       onBranchCreated(location)
+      branchAttempt.current = undefined
+      saveStudyDraft(branchAttemptKey)
     } catch (cause) {
       if (!controller.signal.aborted) {
         try { await onUnauthorized(cause) } catch (failure) {
@@ -381,6 +415,7 @@ export function Learn({
   const replyingInAnotherStage = streaming && !displayedMessages.some(item => item.request_id === activeRequest)
   const unfinished = [...displayedMessages].reverse().find(item => item.role === 'assistant' && item.status !== 'completed')
   const retryMessage = unfinished && messages.find(item => item.role === 'user' && item.request_id === unfinished.request_id)
+  const firstBranchQuestion = branch && !branch.source_id && historyLoaded && !displayedMessages.length ? branch : undefined
 
   function startLesson() {
     send(`请带我学习「${step.title}」，先讲解关键概念，再问我一个理解检查问题。`)
@@ -403,14 +438,25 @@ export function Learn({
       text: message.content, citations: message.sources.map((source, index) => ({ number: index + 1, source })) })
   }
 
+  function updateQuiz(next?: QuizDraft) {
+    saveStudyDraft(quizKey, next)
+    setQuiz({ key: quizKey, draft: next })
+  }
+
   function prepareExcerptQuestion(item: NoteExcerpt) {
-    const prompt = `请根据这段笔记出一道理解题，等我回答后再给反馈。\n\n笔记摘录：\n${item.text}`
-    const existing = draft.trimEnd()
-    const next = existing.endsWith(prompt) ? existing : [existing, prompt].filter(Boolean).join('\n\n')
-    if (next.length > 8000) return false
-    updateDraft(next)
+    if (quizDraft?.requestID && !quizAdmitted && quizDraft.excerptID !== item.id) return false
+    if (quizDraft?.excerptID !== item.id || quizAdmitted) {
+      updateQuiz({ excerptID: item.id, title: item.origin.title, preview: item.text.replace(/\s+/g, ' ').slice(0, 120),
+        prompt: '请根据这段笔记出一道理解题，等我回答后再给反馈。' })
+    }
     requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
     return true
+  }
+
+  function sendQuiz() {
+    if (!editingQuiz) return
+    const requestID = editingQuiz.requestID ?? crypto.randomUUID()
+    if (send(editingQuiz.prompt, { requestID, excerptID: editingQuiz.excerptID })) updateQuiz({ ...editingQuiz, requestID })
   }
 
   function visitNoteOrigin(origin: NoteOrigin, card?: boolean) {
@@ -555,7 +601,13 @@ export function Learn({
               <button type="button" className="welcome-signature" title="查看刘看山" aria-haspopup="dialog" onClick={onOpenPartner}>
                 <MascotMark /><span>刘看山</span>
               </button>
-              {branch ? <p className="branch-start-question">从这个问题接着问，或先回顾原提问。</p> : <>
+              {branch ? firstBranchQuestion ? <>
+                <p className="branch-start-question">分支首问等待发送。</p>
+                <button type="button" className="primary" disabled={streaming || openingBranch} onClick={() =>
+                  send(firstBranchQuestion.title, { requestID: branchFirstRequestID(firstBranchQuestion.id) })}>
+                  发送分支首问<Icon name="arrowRight" size={15} />
+                </button>
+              </> : <p className="branch-start-question">从这个问题接着问，或先回顾原提问。</p> : <>
                 <p>{step.description}</p>
                 <button type="button" className="primary" disabled={streaming} onClick={startLesson}>开始这一阶段<Icon name="arrowRight" size={15} /></button>
               </>}
@@ -604,6 +656,11 @@ export function Learn({
                       )}
                       {!assistant && message.status === 'completed' && message.content.trim() && message.id !== `${message.request_id}-user` &&
                         <button type="button" className="learning-note-link branch-message-action" onClick={() => excerptMessage(message)}>摘到笔记</button>}
+                      {!assistant && message.excerpt_id && message.step_id && message.id !== `${message.request_id}-user` &&
+                        <button type="button" className="learning-note-link branch-message-action" onClick={() => {
+                          const stepID = message.step_id ?? nodeID
+                          onOpenNote({ rootID: message.is_branch ? step.id : stepID, nodeID: stepID, excerptID: message.excerpt_id })
+                        }}>回看自测摘录</button>}
                       {message.status === 'failed' && <p className="learning-space-message-status">这一轮已中断，可以在下方重试。</p>}
                       {message === lastReply && followUps.length > 0 && <div className="learning-space-follow-ups" aria-label="跟进这条回复" role="group">
                         {followUps.map(prompt => <button key={prompt.label} type="button" onClick={() => prefill(prompt.replyText, message.id)}>
@@ -625,21 +682,25 @@ export function Learn({
       {error && (!errorStepID || errorStepID === nodeID) && (
         <div className="learning-space-error" role="alert">
           {error}
-          {!messages.length && <button type="button" onClick={() => void conversationSession.load()}>重新读取</button>}
+          {!historyLoaded && <button type="button" onClick={() => void conversationSession.load()}>重新读取</button>}
         </div>
       )}
       {prefillError && <p className="learning-space-error" role="status">{prefillError}</p>}
       {branchError && <p className="learning-space-error" role="alert">{branchError}</p>}
       {openingBranch && <p className="learning-space-recovery" role="status">正在开分支…</p>}
-      {!streaming && retryMessage && (
+      {!streaming && retryMessage && retryMessage.request_id !== editingQuiz?.requestID && (
         <div className="learning-space-retry">
           <span>继续刚才未完成的回复</span>
-          <button type="button" onClick={() => send(retryMessage.content, retryMessage)}>重试这一轮</button>
+          <button type="button" onClick={() => send(retryMessage.content, { retry: retryMessage })}>重试这一轮</button>
         </div>
       )}
-      <ChatComposer key={draftKey} inputRef={composerInput} draft={draft} loading={loading} streaming={streaming} recovering={recovering}
+      <ChatComposer key={`${draftKey}:${editingQuiz ? 'quiz' : 'chat'}`} inputRef={composerInput}
+        draft={editingQuiz?.prompt ?? draft} loading={loading} streaming={streaming} recovering={recovering}
         replyReference={replyReference} onRemoveReference={() => updateDraft(draft, null)}
-        onChange={updateDraft} onPrefill={prefill} onSend={() => send(draft, undefined, replyToID ?? undefined)} onPause={() => conversationSession.pause()}
+        quiz={editingQuiz && { title: editingQuiz.title, preview: editingQuiz.preview, retrying: !!editingQuiz.requestID,
+          onExit: () => { updateQuiz(); requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true })) } }}
+        onChange={editingQuiz ? prompt => updateQuiz({ ...editingQuiz, prompt }) : updateDraft}
+        onPrefill={prefill} onSend={editingQuiz ? sendQuiz : sendQuestion} onPause={() => conversationSession.pause()}
         onOpenBranch={() => void openQuestionBranch({ question: draft })} openingBranch={openingBranch} />
       <KnowledgeCards goal={goal} branch={branch} state={knowledge} onUnauthorized={onUnauthorized} onExcerpt={card =>
         openNotes({ kind: 'card', id: card.id, title: card.title, text: card.content,
@@ -651,7 +712,7 @@ export function Learn({
         onConclusionsChanged={() => setConclusionsRevision(revision => revision + 1)}
         onExcerptQuestion={prepareExcerptQuestion}
         onContinueConclusion={streaming || loading || recovering ? undefined : continueFromConclusion} />
-      {branch && conclusionDraftScope === readingScope && <ConclusionDraftDialog key={readingScope} goalID={goal.id}
+      {branch && conclusionDraftScope === readingScope && <ConclusionDraftDialog key={readingScope} goalID={goal.id} userID={readingPositions.userID}
         branchID={branch.id} branchTitle={branch.title} onUnauthorized={onUnauthorized}
         onClose={() => setConclusionDraftScope(undefined)} onSaved={saved => {
           setConclusionDraftScope(undefined)
