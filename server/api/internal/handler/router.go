@@ -30,6 +30,7 @@ func NewRouter(db *sql.DB, client *provider.Client) *gin.Engine {
 	registerZhida(routes, client)
 	registerKnowledgeCards(routes, db)
 	registerLearningNotes(routes, db)
+	registerStageConclusions(routes, db, client)
 	registerReviewTasks(routes, db)
 	registerCompanion(routes, db)
 	registerPathAdjustments(routes, db, client)

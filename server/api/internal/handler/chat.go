@@ -40,6 +40,8 @@ func chatError(c *gin.Context, err error) {
 		fail(c, 404, "not_found", "找不到这段学习对话或指定的阶段。")
 	case errors.Is(err, repository.ErrReplyReference):
 		fail(c, 404, "reply_not_found", "找不到引用的回复，可以移除引用后再试。")
+	case errors.Is(err, repository.ErrReplyConclusion):
+		fail(c, 404, "conclusion_not_found", "找不到这条阶段结论，请重新打开笔记。")
 	case errors.Is(err, repository.ErrReplyConflict):
 		fail(c, 409, "idempotency_conflict", "该请求标识已经用于其他内容。")
 	case errors.Is(err, repository.ErrReplyBusy):
@@ -75,9 +77,10 @@ func sendEvent(c *gin.Context, name string, data any) error {
 
 func (api chatAPI) reply(c *gin.Context) {
 	var input struct {
-		Content   string  `json:"content"`
-		StepID    *string `json:"step_id"`
-		ReplyToID string  `json:"reply_to_id"`
+		Content      string  `json:"content"`
+		StepID       *string `json:"step_id"`
+		ReplyToID    string  `json:"reply_to_id"`
+		ConclusionID string  `json:"conclusion_id"`
 	}
 	key := c.GetHeader("Idempotency-Key")
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
@@ -99,9 +102,14 @@ func (api chatAPI) reply(c *gin.Context) {
 		fail(c, 400, "invalid_request", "回复引用不正确。")
 		return
 	}
+	conclusionID := strings.TrimSpace(input.ConclusionID)
+	if utf8.RuneCountInString(conclusionID) > 128 || (conclusionID != "" && replyToID != "") {
+		fail(c, 400, "invalid_request", "请选择一条阶段结论或回复来继续学习。")
+		return
+	}
 	ctx := c.Request.Context()
 	userID, conversationID := c.GetString("user_id"), c.Param("conversation_id")
-	round, err := repository.StartReplyWithReference(ctx, api.db, userID, conversationID, key, input.Content, stepID, replyToID)
+	round, err := repository.StartReplyWithContext(ctx, api.db, userID, conversationID, key, input.Content, stepID, replyToID, conclusionID)
 	if err != nil {
 		chatError(c, err)
 		return
@@ -184,9 +192,11 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 		}
 	}
 	intent := lessonSourceIntent(input)
-	if !intent.skip && (intent.explicit || (!encouraging && memory == nil && needsSources(input, len(history) > 0))) {
+	search := !intent.skip && (intent.explicit || (lesson.Conclusion == nil && !encouraging && memory == nil && needsSources(input, len(history) > 0)))
+	var sources []provider.Source
+	if search {
 		query := lessonSearchQuery(lesson, input)
-		sources, err := api.teacher.SearchSources(ctx, provider.SourceSearchOptions{
+		sources, err = api.teacher.SearchSources(ctx, provider.SourceSearchOptions{
 			Query: query, ZhihuOnly: intent.zhihuOnly, IncludeWeb: intent.includeWeb,
 			RankByRelevance: true, PreferOfficial: intent.official,
 			KnowledgeTopic: strings.TrimSpace(lesson.Goal + " " + lesson.Stage),
@@ -198,6 +208,12 @@ func (api chatAPI) teach(c *gin.Context, userID, conversationID, input string, r
 			reply.SourceStatus = "unavailable"
 			sources = nil
 		}
+	} else if !intent.skip && lesson.Conclusion != nil {
+		for _, citation := range lesson.Conclusion.Citations {
+			sources = append(sources, citation.Source)
+		}
+	}
+	if search || len(sources) > 0 {
 		if sources == nil {
 			sources = []provider.Source{}
 		}

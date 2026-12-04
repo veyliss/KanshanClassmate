@@ -49,10 +49,11 @@ type NoteCitation struct {
 }
 
 type NoteExcerpt struct {
-	ID        string         `json:"id,omitempty"`
-	Text      string         `json:"text"`
-	Origin    NoteOrigin     `json:"origin"`
-	Citations []NoteCitation `json:"citations"`
+	ID         string                      `json:"id,omitempty"`
+	Text       string                      `json:"text"`
+	Origin     NoteOrigin                  `json:"origin"`
+	Citations  []NoteCitation              `json:"citations"`
+	Conclusion *provider.ConclusionDetails `json:"conclusion,omitempty"`
 }
 
 type NoteSelection struct {
@@ -275,6 +276,10 @@ func appendNoteSelection(ctx context.Context, tx *sql.Tx, nodeID, originID strin
 	if len(included) != 0 {
 		return NoteExcerpt{}, ErrNoteSelection
 	}
+	return appendLearningNoteExcerpt(ctx, tx, nodeID, originID, item)
+}
+
+func appendLearningNoteExcerpt(ctx context.Context, tx *sql.Tx, nodeID, originID string, item NoteExcerpt) (NoteExcerpt, error) {
 	snapshot, err := json.Marshal(item)
 	if err != nil {
 		return NoteExcerpt{}, err
@@ -285,7 +290,7 @@ func appendNoteSelection(ctx context.Context, tx *sql.Tx, nodeID, originID strin
 	key := hex.EncodeToString(digest[:])
 	existing, err := scanNoteExcerpt(tx.QueryRowContext(ctx,
 		"SELECT id, snapshot FROM learning_note_excerpts WHERE step_id=? AND dedup_key=?", nodeID, key))
-	if err == nil && origin.Kind == "branch" && originID != "" && existing.Origin.ExcerptID == "" {
+	if err == nil && item.Origin.Kind == "branch" && originID != "" && existing.Origin.ExcerptID == "" {
 		_, err = tx.ExecContext(ctx, `UPDATE learning_note_excerpts SET snapshot=json_set(snapshot,'$.origin.excerpt_id',?) WHERE id=?`,
 			originID, existing.ID)
 		if err != nil {
@@ -307,7 +312,7 @@ func appendNoteSelection(ctx context.Context, tx *sql.Tx, nodeID, originID strin
 	if _, err := tx.ExecContext(ctx, "INSERT INTO learning_notes(step_id) VALUES(?) ON CONFLICT DO NOTHING", nodeID); err != nil {
 		return NoteExcerpt{}, err
 	}
-	if origin.Kind == "branch" && originID != "" {
+	if item.Origin.Kind == "branch" && originID != "" {
 		item.Origin.ExcerptID = originID
 		snapshot, err = json.Marshal(item)
 		if err != nil {

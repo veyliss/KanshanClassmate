@@ -410,6 +410,7 @@ paths:
         断线或下游出错时保存可用文本、保留用户消息，将助手消息标记 failed；恢复时以 GET 历史为准。
         每轮可指定当前会话目标下的阶段或分支 ID。首次省略时使用当时首个未完成的主线阶段。
         分支上下文使用当前分支的对话和相关上级背景。引用的历史回复必须属于当前分支，主线可引用本目标其他主线阶段的回复。
+        主线阶段可指定该阶段已确认的 conclusion_id，使用结论及保存时的来源接续教学。它与 reply_to_id 互斥。
         同键重试复用原阶段和消息 ID，以新答案覆盖失败草稿。已使用的键若改传其他阶段或内容则返回 409。
         delta 表示文本增量，客户端以 done.message 替换草稿。服务端在完成持久化后发送 done。
         知识讲解可通过 sources 返回真实知乎结果。用户表达疲惫时可直接发出 sleepy 状态并回应。
@@ -428,6 +429,7 @@ paths:
                 content: {type: string, minLength: 1, maxLength: 8000}
                 step_id: {$ref: '#/components/schemas/Id'}
                 reply_to_id: {$ref: '#/components/schemas/Id'}
+                conclusion_id: {$ref: '#/components/schemas/Id'}
       responses:
         '200':
           description: |
@@ -716,6 +718,78 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/NoteExcerptLimit'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/steps/{step_id}/note/conclusions/draft:
+    parameters:
+      - $ref: '#/components/parameters/NoteGoalId'
+      - $ref: '#/components/parameters/NoteStepId'
+    post:
+      operationId: draftStageConclusion
+      summary: 从当前分支的学习材料起草阶段结论
+      description: 阶段标识须指向问题分支。只生成可编辑的草稿。
+      responses:
+        '200':
+          description: 待用户确认的结论和该分支内的真实资料
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConclusionDraft'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: 当前分支暂无可整理的学习材料。}
+        '500': {$ref: '#/components/responses/StorageError'}
+        '503': {description: 模型暂时不可用或生成内容无效。}
+  /goals/{goal_id}/steps/{step_id}/note/conclusions:
+    parameters:
+      - $ref: '#/components/parameters/NoteGoalId'
+      - $ref: '#/components/parameters/NoteStepId'
+    post:
+      operationId: saveStageConclusion
+      summary: 确认结论并带回所属主线阶段的笔记
+      description: 阶段标识须指向问题分支。所选来源由服务端从该分支核验，重复确认相同内容会返回已有条目。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status, text, next_step]
+              properties:
+                status: {$ref: '#/components/schemas/ConclusionStatus'}
+                text: {$ref: '#/components/schemas/ConclusionText'}
+                next_step: {$ref: '#/components/schemas/ConclusionNextStep'}
+                source_ids: {type: array, maxItems: 8, uniqueItems: true, items: {$ref: '#/components/schemas/Id'}}
+      responses:
+        '200':
+          description: 所属主线阶段笔记的结论条目
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StageConclusion'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/NoteExcerptLimit'}
+        '500': {$ref: '#/components/responses/StorageError'}
+  /goals/{goal_id}/steps/{step_id}/note/conclusions/latest:
+    parameters:
+      - $ref: '#/components/parameters/NoteGoalId'
+      - $ref: '#/components/parameters/NoteStepId'
+    get:
+      operationId: getLatestStageConclusion
+      summary: 读取主线阶段最近确认的结论
+      responses:
+        '200':
+          description: 最新结论，尚未确认过结论时返回 null。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/StageConclusion'
+                  - type: 'null'
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '500': {$ref: '#/components/responses/StorageError'}
   /knowledge-cards:
     get:
@@ -1089,6 +1163,7 @@ components:
         request_id: {type: string, description: 本轮请求的 Idempotency-Key}
         step_id: {$ref: '#/components/schemas/Id', description: 本轮教学使用的阶段或分支。旧消息或没有未完成阶段时可省略。}
         reply_to_id: {$ref: '#/components/schemas/Id'}
+        conclusion_id: {$ref: '#/components/schemas/Id', description: 发起本轮教学的已确认阶段结论。}
         is_branch: {type: boolean, description: 本轮教学属于问题分支时为 true。}
         role: {type: string, enum: [user, assistant]}
         content: {type: string}
@@ -1146,6 +1221,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Id'}
         text: {$ref: '#/components/schemas/NoteSelectionText'}
+        conclusion: {$ref: '#/components/schemas/ConclusionDetails'}
         origin:
           type: object
           required: [kind, title]
@@ -1165,6 +1241,38 @@ components:
             properties:
               number: {type: integer, minimum: 1}
               source: {$ref: '#/components/schemas/Source'}
+    ConclusionStatus:
+      type: string
+      enum: [resolved, pending]
+    ConclusionText:
+      type: string
+      minLength: 1
+      maxLength: 800
+    ConclusionNextStep:
+      type: string
+      minLength: 1
+      maxLength: 280
+    ConclusionDetails:
+      type: object
+      required: [status, next_step]
+      properties:
+        status: {$ref: '#/components/schemas/ConclusionStatus'}
+        next_step: {$ref: '#/components/schemas/ConclusionNextStep'}
+    ConclusionDraft:
+      type: object
+      required: [status, text, next_step, sources]
+      properties:
+        status: {$ref: '#/components/schemas/ConclusionStatus'}
+        text: {$ref: '#/components/schemas/ConclusionText'}
+        next_step: {$ref: '#/components/schemas/ConclusionNextStep'}
+        sources: {type: array, maxItems: 8, items: {$ref: '#/components/schemas/Source'}}
+    StageConclusion:
+      allOf:
+        - $ref: '#/components/schemas/NoteExcerpt'
+        - type: object
+          required: [conclusion]
+          properties:
+            text: {$ref: '#/components/schemas/ConclusionText'}
     DailySummaryDate:
       type: string
       format: date
