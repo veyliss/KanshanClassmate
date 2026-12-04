@@ -11,6 +11,7 @@ import { PetFocus, clockText, useCountdown, usePetFocus } from './PetFocus'
 import { PetQuickReview, type PetReviewRound } from './PetQuickReview'
 import { PetSearch, usePetSearch } from './PetSearch'
 import { PetStudyTools } from './PetStudyTools'
+import { paintWalkPose, PetWalkSprite, type WalkPose } from './PetWalkSprite'
 import { isOutfitUnlocked, PetWardrobe, readPetOutfit, savePetOutfit, type PetOutfit } from './PetWardrobe'
 import { companionDisplayState, useCompanion } from './useCompanion'
 import './pet.css'
@@ -60,6 +61,7 @@ declare global {
       startPetWalk?(): void
       returnFromWalk?(immediately?: boolean): void
       onPetWalkingChanged?(callback: (phase: WalkPhase) => void): () => void
+      onPetWalkFrame?(callback: (pose: WalkPose) => void): () => void
       onPetLayoutChanged?(callback: (layout: PetLayout) => void): () => void
       openWorkspace(): void
       openQuestion(): void
@@ -114,6 +116,8 @@ export function DesktopPet() {
   const [refreshing, setRefreshing] = useState(false)
   const toggleButton = useRef<HTMLButtonElement>(null)
   const panelElement = useRef<HTMLElement>(null)
+  const walkSprite = useRef<HTMLSpanElement | null>(null)
+  const walkPose = useRef<WalkPose | null>(null)
   const searchReading = useRef<{ id: number; top: number } | null>(null)
   const retryButton = useRef<HTMLButtonElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
@@ -127,6 +131,7 @@ export function DesktopPet() {
   const headHovered = useRef(false)
   const desktop = window.kanshanDesktop
   const hasNativeLayout = Boolean(desktop?.onPetLayoutChanged)
+  const hasWalkFrames = Boolean(desktop?.onPetWalkFrame)
   const expanded = layout?.expanded ?? webExpanded
   const recoverSession = useCallback(async (cause: unknown) => { await restoreSession(cause) }, [])
   const companion = useCompanion({ active: true, greetingEligible: true, onUnauthorized: recoverSession })
@@ -154,7 +159,7 @@ export function DesktopPet() {
         ? { text: '可以翻面了', view: 'review' as const, label: '查看复习卡片' } : undefined
     : undefined
   const canAutoplay = displayState === 'idle' && canInteract && settings?.do_not_disturb === false
-  const walkingGesture = walkPhase === 'looking' && gesture?.kind === 'peek'
+  const walkingGesture = !hasWalkFrames && walkPhase === 'looking' && gesture?.kind === 'peek'
   const gestureBlocked = breathingActive || displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ||
     (gesture?.kind !== 'wake' && ((walking && !walkingGesture) || focusRunning)) || (gesture?.automatic && !canAutoplay)
   const activeGesture = gestureBlocked ? undefined : gesture
@@ -207,8 +212,8 @@ export function DesktopPet() {
   }, [desktop, displayState, reducedMotion, walking])
 
   useEffect(() => {
-    if (walkPhase === 'looking') playGesture('peek')
-  }, [playGesture, walkPhase])
+    if (!hasWalkFrames && walkPhase === 'looking') playGesture('peek')
+  }, [hasWalkFrames, playGesture, walkPhase])
 
   useEffect(() => { setIdleCaptionIndex(0) }, [greeting])
 
@@ -277,6 +282,11 @@ export function DesktopPet() {
     return !!host
   }, [desktop])
 
+  const attachWalkSprite = useCallback((sprite: HTMLSpanElement | null) => {
+    walkSprite.current = sprite
+    if (sprite && walkPose.current) paintWalkPose(sprite, walkPose.current)
+  }, [])
+
   useLayoutEffect(() => {
     document.documentElement.classList.add('pet-window')
     let recoverFrame = 0
@@ -292,6 +302,10 @@ export function DesktopPet() {
     })
     const unsubscribe = desktop?.onCompanionStateChanged?.(setState)
     const unsubscribeWalk = desktop?.onPetWalkingChanged?.(setWalkPhase)
+    const unsubscribeWalkFrame = desktop?.onPetWalkFrame?.(pose => {
+      walkPose.current = pose
+      if (walkSprite.current) paintWalkPose(walkSprite.current, pose)
+    })
     const unsubscribeSession = subscribeSessionReset(() => {
       setHome(null)
       setReviewRound(null)
@@ -311,6 +325,7 @@ export function DesktopPet() {
       unsubscribeLayout?.()
       unsubscribe?.()
       unsubscribeWalk?.()
+      unsubscribeWalkFrame?.()
       unsubscribeSession()
     }
   }, [desktop, ensurePanelHost, rememberSearchReading, stopBreathing])
@@ -571,8 +586,12 @@ export function DesktopPet() {
             selectPanelView('play')
             if (!expanded) setPanelOpen(true)
           }}>
-          <CompanionImage state={pose} outfit={outfit} gesture={activeGesture} holdStill={breathingActive} onGestureEnd={finishGesture}
-            onGestureFallback={showGestureFallback} onReturnToIdle={returnToIdle} />
+          {walking && hasWalkFrames && displayState !== 'sleepy' && !reducedMotion ? (
+            <PetWalkSprite outfit={outfit} ref={attachWalkSprite} />
+          ) : (
+            <CompanionImage state={pose} outfit={outfit} gesture={activeGesture} holdStill={breathingActive} onGestureEnd={finishGesture}
+              onGestureFallback={showGestureFallback} onReturnToIdle={returnToIdle} />
+          )}
         </button>
         {desktop && <div className="pet-grip" title="拖动这里移动桌宠" aria-hidden="true" />}
       </div>

@@ -22,6 +22,11 @@ contextBridge.exposeInMainWorld('kanshanDesktop', {
     ipcRenderer.on('pet:walking', handler)
     return () => ipcRenderer.removeListener('pet:walking', handler)
   },
+  onPetWalkFrame: callback => {
+    const handler = (_event, pose) => callback(pose)
+    ipcRenderer.on('pet:walk-frame', handler)
+    return () => ipcRenderer.removeListener('pet:walk-frame', handler)
+  },
   onPetLayoutChanged: callback => {
     const handler = (_event, layout) => callback(layout)
     ipcRenderer.on('pet:layout', handler)

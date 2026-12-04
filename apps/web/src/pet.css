@@ -17,6 +17,49 @@ html.pet-window, .pet-window body, .pet-window #root {
 }
 .pet-toggle .companion-motion, .pet-toggle img { width: 100%; height: 100%; }
 .pet-toggle img { object-fit: contain; }
+.pet-walk-sprite {
+  position: relative; align-self: center; justify-self: center; width: 100%; max-height: 100%; aspect-ratio: 1;
+  isolation: isolate; pointer-events: none;
+}
+.pet-walk-profile, .pet-walk-body, .pet-walk-leg, .pet-walk-torso, .pet-walk-turn, .pet-walk-turn-tile { position: absolute; inset: 0; }
+/* Both poses pivot on the midpoint of the idle foot contacts. */
+.pet-walk-profile, .pet-walk-turn { transform-origin: 52.08% 98.125%; }
+.pet-walk-profile { transform: scaleX(var(--walk-direction, 1)); }
+.pet-walk-turn {
+  visibility: hidden; isolation: isolate;
+  /* The turn sheet's feet sit slightly left and lower than the idle feet. */
+  transform: scaleX(var(--walk-turn-direction, var(--walk-direction, 1))) rotate(var(--walk-lean, 0deg)) translate(.66%, -.94%);
+}
+.pet-walk-sprite[data-turning][data-turn-ready] .pet-walk-profile { visibility: hidden; }
+.pet-walk-sprite[data-turning][data-turn-ready] .pet-walk-turn { visibility: visible; }
+.pet-walk-sprite[data-front] .pet-walk-turn { --walk-turn-direction: 1; }
+.pet-walk-turn-tile { overflow: hidden; z-index: 1; }
+.pet-toggle .pet-walk-turn-tile img {
+  position: absolute; top: 0; left: var(--walk-turn-frame, 0%); width: 400%; height: 100%; max-width: none; object-fit: fill;
+}
+.pet-walk-sprite[data-front] .pet-walk-turn .pet-accessory[data-outfit="glasses"] {
+  left: 30%; width: 42%; border: 0; background: none; transform: none;
+}
+.pet-walk-sprite[data-front] .pet-walk-turn .pet-accessory[data-outfit="glasses"]::before,
+.pet-walk-sprite[data-front] .pet-walk-turn .pet-accessory[data-outfit="glasses"]::after {
+  position: absolute; content: ''; top: 0; width: 27%; height: 100%; border: 2px solid #94643e; border-radius: 50%;
+  background: #fff4b026;
+}
+.pet-walk-sprite[data-front] .pet-walk-turn .pet-accessory[data-outfit="glasses"]::before { left: 0; }
+.pet-walk-sprite[data-front] .pet-walk-turn .pet-accessory[data-outfit="glasses"]::after { right: 0; left: auto; }
+.pet-walk-body {
+  isolation: isolate; transform-origin: 50% 80%;
+  transform: translateY(var(--walk-bob, 0%)) rotate(var(--walk-lean, 0deg));
+}
+.pet-walk-torso { z-index: 1; clip-path: polygon(0 0, 100% 0, 100% 80%, 66% 80%, 61% 81.5%, 54% 82%, 49% 81.4%, 42% 80.6%, 0 80%); }
+.pet-walk-leg-near {
+  clip-path: polygon(39% 80.5%, 48.4% 80.5%, 52% 100%, 35% 100%); transform-origin: 44.5% 80.6%;
+  transform: translateY(var(--walk-bob, 0%)) rotate(var(--walk-near-angle, 0deg)) scaleY(var(--walk-near-length, 1));
+}
+.pet-walk-leg-far {
+  clip-path: polygon(53.5% 81%, 63% 81%, 68% 100%, 52% 100%); transform-origin: 57.2% 81.2%;
+  transform: translateY(var(--walk-bob, 0%)) rotate(var(--walk-far-angle, 0deg)) scaleY(var(--walk-far-length, 1));
+}
 @media (prefers-reduced-motion: no-preference) {
   .desk-pet[data-breathing] .pet-toggle .companion-motion { transform-origin: 50% 86%; transition: transform 6s ease-in-out; }
   .desk-pet[data-breathing="in"] .pet-toggle .companion-motion { transform: scale(1.025, 1.065); transition-duration: 4s; }

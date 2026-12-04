@@ -1,7 +1,7 @@
 const path = require('node:path')
 const fs = require('node:fs')
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray } = require('electron')
-const { fitPetIntoWorkArea, leg, walkAlongEdge, walkPosition } = require('./pet-walk.cjs')
+const { fitPetIntoWorkArea, planWalk, planReturn, walkPosition } = require('./pet-walk.cjs')
 
 function workspaceOrigin() {
   const url = new URL(process.env.DESKTOP_WEB_URL || 'http://127.0.0.1:5173')
@@ -32,6 +32,7 @@ let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
 const petPanelName = 'kanshan-pet-panel'
 const petCalloutName = 'kanshan-pet-callout'
+const walkFrameTime = 1000 / 60
 const webPreferences = {
   preload: path.join(__dirname, 'preload.cjs'),
   nodeIntegration: false,
@@ -277,10 +278,27 @@ function movePetFigure(point) {
   followPetPanel()
 }
 
-function setWalkPhase(walk, phase) {
-  if (walk.phase === phase) return
-  walk.phase = phase
-  walk.window.webContents.send('pet:walking', phase)
+function stepPetWalk(walk, now = performance.now()) {
+  // Limit catch-up to two frames so a stalled main thread does not skip across the screen.
+  walk.elapsed += Math.min(now - walk.lastFrameAt, 2 * walkFrameTime)
+  walk.lastFrameAt = now
+  const position = walkPosition(walk.legs, walk.elapsed, walk.travelled)
+  if (position.done) {
+    finishPetWalk()
+    return
+  }
+  movePetFigure(position)
+  walk.frame = position
+  walk.window.webContents.send('pet:walk-frame', {
+    travelled: position.travelled / walk.start.width,
+    facing: position.facing,
+    effort: position.effort,
+    look: position.look,
+  })
+  if (walk.phase !== position.phase) {
+    walk.phase = position.phase
+    walk.window.webContents.send('pet:walking', walk.phase)
+  }
 }
 
 function startPetWalk() {
@@ -290,27 +308,25 @@ function startPetWalk() {
   const figure = figureOnScreen()
   const display = screen.getDisplayMatching(figure)
   const start = fitPetIntoWorkArea(figure, display.workArea)
+  const legs = planWalk(start, display.workArea)
+  const now = performance.now()
   const walk = {
-    window: pet, start, displayID: display.id, legs: walkAlongEdge(start, display.workArea), startedAt: performance.now(),
+    window: pet, start, displayID: display.id, legs, lastFrameAt: now, elapsed: 0, travelled: 0,
   }
   petWalk = walk
-  setWalkPhase(walk, 'walking')
-  walk.timer = setInterval(() => {
-    const position = walkPosition(walk.legs, performance.now() - walk.startedAt)
-    if (position.done) {
-      finishPetWalk()
-      return
-    }
-    movePetFigure(position)
-    setWalkPhase(walk, position.phase)
-  }, 32)
+  stepPetWalk(walk, now)
+  walk.timer = setInterval(() => stepPetWalk(walk), walkFrameTime)
 }
 
 function returnFromWalk() {
-  if (!petWalk || petWalk.phase === 'returning') return
-  petWalk.legs = [leg(figureOnScreen(), petWalk.start, 'returning')]
-  petWalk.startedAt = performance.now()
-  setWalkPhase(petWalk, 'returning')
+  const walk = petWalk
+  if (!walk || walk.phase === 'returning') return
+  walk.legs = planReturn(figureOnScreen(), walk.start, walk.frame)
+  const now = performance.now()
+  walk.lastFrameAt = now
+  walk.elapsed = 0
+  walk.travelled = walk.frame.travelled
+  stepPetWalk(walk, now)
 }
 
 function finishWalkAfterDisplayChange(display) {
