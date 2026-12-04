@@ -22,6 +22,27 @@ export type NoteLocation = { rootID: string; nodeID: string; excerptID?: string 
 
 type Carry = { kind: 'branch'; id?: string; title: string; text: string; initial?: [number, number]; citations: NoteCitation[] }
 type Selection = NoteQuote | Carry
+type NoteTab = 'conclusions' | 'excerpts' | 'body'
+type ConclusionFilter = 'all' | StageConclusion['conclusion']['status']
+
+const conclusionFilters: { value: ConclusionFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'pending', label: '待验证' },
+  { value: 'resolved', label: '已解决' },
+]
+
+function searchText(value: string) {
+  return value.normalize('NFKC').toLowerCase()
+}
+
+function matchesExcerpt(item: NoteExcerpt, terms: string[]) {
+  if (!terms.length) return true
+  const content = searchText([
+    item.text, item.origin.title,
+    ...item.citations.flatMap(({ source }) => [source.title, source.url, source.knowledge_base]),
+  ].join('\n'))
+  return terms.every(term => content.includes(term))
+}
 
 function citationNumbers(content: string) {
   // Scan code spans before plain citation markers. A citation immediately
@@ -105,7 +126,7 @@ function SelectExcerpt({ selection, busy, error, onCancel, onConfirm }: {
 }
 
 export function LearningNotes({ userID, goalID, nodeID, title, branch, request, focusExcerptID, onEdit, onDismiss, onUnauthorized, onOrigin, onOpenNote,
-  onConclusionsChanged, onContinueConclusion }: {
+  onConclusionsChanged, onContinueConclusion, onExcerptQuestion }: {
   userID: string
   goalID: string
   nodeID: string
@@ -120,6 +141,7 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
   onOpenNote: (location: NoteLocation) => void
   onConclusionsChanged: () => void
   onContinueConclusion?: (item: StageConclusion) => void
+  onExcerptQuestion: (item: NoteExcerpt) => boolean
 }) {
   const path = `/goals/${encodeURIComponent(goalID)}/steps/${encodeURIComponent(nodeID)}/note`
   const [sending, setSending] = useState(false)
@@ -127,12 +149,16 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLTextAreaElement>(null)
   const noteTitle = useRef<HTMLHeadingElement>(null)
-  const excerptsTitle = useRef<HTMLHeadingElement>(null)
+  const scrollable = useRef<HTMLDivElement>(null)
   const cancelRemove = useRef<HTMLButtonElement>(null)
   const handledFocus = useRef<string | undefined>(undefined)
   const mutation = useRef<AbortController | null>(null)
   const heading = useId()
   const [preview, setPreview] = useState(false)
+  const [chosenTab, setChosenTab] = useState<NoteTab>()
+  const [conclusionFilter, setConclusionFilter] = useState<ConclusionFilter>('all')
+  const [query, setQuery] = useState('')
+  const [savedExcerptID, setSavedExcerptID] = useState<string>()
   const [carry, setCarry] = useState<Carry>()
   const [carried, setCarried] = useState<NoteExcerpt>()
   const [removing, setRemoving] = useState<string>()
@@ -144,6 +170,23 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
   const length = [...content].length
   const ready = !!editor.note && !editor.loading && !editor.loadError
   const localDraft = !!editor.draft && !!editor.loadError
+  const entries = editor.note?.excerpts ?? []
+  const conclusions = entries.filter(item => item.conclusion)
+  const excerpts = entries.filter(item => !item.conclusion)
+  const excerptTarget = savedExcerptID ?? focusExcerptID
+  const target = excerptTarget && entries.find(item => item.id === excerptTarget)
+  const defaultTab = target ? (target.conclusion ? 'conclusions' : 'excerpts')
+    : editor.draft ? 'body' : conclusions.length ? 'conclusions' : excerpts.length ? 'excerpts' : 'body'
+  const tab = ready ? chosenTab ?? defaultTab : 'body'
+  const tabs: { id: NoteTab; label: string; count?: number }[] = [
+    ...(!branch ? [{ id: 'conclusions' as const, label: '阶段结论', count: conclusions.length }] : []),
+    { id: 'excerpts', label: '摘录', count: excerpts.length },
+    { id: 'body', label: '正文' },
+  ]
+  const terms = searchText(query).trim().split(/\s+/).filter(Boolean)
+  const visibleEntries = (tab === 'conclusions'
+    ? conclusions.filter(item => conclusionFilter === 'all' || item.conclusion?.status === conclusionFilter)
+    : tab === 'excerpts' ? excerpts.filter(item => matchesExcerpt(item, terms)) : []).reverse()
 
   useEffect(() => {
     if (request && !dialog.current?.open) dialog.current?.showModal()
@@ -153,17 +196,22 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
   useEffect(() => () => mutation.current?.abort(), [])
 
   useEffect(() => {
-    if (!request || !ready || !focusExcerptID || handledFocus.current === focusExcerptID) return
-    handledFocus.current = focusExcerptID
-    const item = dialog.current?.querySelector<HTMLElement>(`[data-excerpt-id="${CSS.escape(focusExcerptID)}"]`)
+    if (ready && request === true && !excerptTarget && editor.draft && !chosenTab) setChosenTab('body')
+  }, [ready, request, excerptTarget, editor.draft, chosenTab])
+
+  useEffect(() => {
+    if (!request || !ready || selection || !excerptTarget || handledFocus.current === excerptTarget) return
+    const item = dialog.current?.querySelector<HTMLElement>(`[data-excerpt-id="${CSS.escape(excerptTarget)}"]`)
     if (item) {
+      handledFocus.current = excerptTarget
       item.scrollIntoView({ block: 'center' })
       item.focus({ preventScroll: true })
-    } else {
+    } else if (!target) {
+      handledFocus.current = excerptTarget
       setMissingFocus(true)
       noteTitle.current?.focus({ preventScroll: true })
     }
-  }, [request, ready, focusExcerptID])
+  }, [request, ready, selection, excerptTarget, target, tab])
 
   useEffect(() => {
     if (removing) cancelRemove.current?.focus({ preventScroll: true })
@@ -181,7 +229,18 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
     setActionError('')
     setFeedback('')
     setPreview(false)
+    setChosenTab(undefined)
+    setConclusionFilter('all')
+    setQuery('')
+    setSavedExcerptID(undefined)
     onDismiss()
+  }
+
+  function switchTab(next: NoteTab) {
+    setChosenTab(next)
+    setRemoving(undefined)
+    setActionError('')
+    if (scrollable.current) scrollable.current.scrollTop = 0
   }
 
   function cancelSelection() {
@@ -242,6 +301,10 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
         setFeedback('已加入所属阶段的笔记。')
       } else {
         editor.addExcerpt(saved)
+        setChosenTab('excerpts')
+        setQuery('')
+        handledFocus.current = undefined
+        setSavedExcerptID(saved.id)
         setFeedback('摘录已保存。')
         onEdit()
       }
@@ -265,8 +328,9 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
       if (item.conclusion) onConclusionsChanged()
       setRemoving(undefined)
       setCarried(undefined)
-      setFeedback('摘录已移除。')
-      requestAnimationFrame(() => (excerptsTitle.current ?? noteTitle.current)?.focus({ preventScroll: true }))
+      setFeedback(item.conclusion ? '结论已移除。' : '摘录已移除。')
+      requestAnimationFrame(() => dialog.current?.querySelector<HTMLButtonElement>('.learning-note-tabs [aria-pressed="true"]')
+        ?.focus({ preventScroll: true }))
     })
   }
 
@@ -283,10 +347,16 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
     onOrigin(origin, card)
   }
 
+  function askAboutExcerpt(item: NoteExcerpt) {
+    if (sending) return
+    if (onExcerptQuestion(item)) dismiss()
+    else setActionError('提问框的草稿太长。精简草稿后再加入这段摘录。')
+  }
+
   const status = editor.saving ? '正在保存…' : editor.conflict ? '有版本冲突' : editor.saveError ? '保存失败'
     : editor.draft ? '有未保存修改' : editor.note ? '已保存' : ''
 
-  return <dialog className="learning-note" ref={dialog} aria-labelledby={heading}
+  return <dialog className={`learning-note learning-notebook${selection ? ' is-selecting' : ''}`} ref={dialog} aria-labelledby={heading}
     onCancel={event => {
       event.preventDefault()
       if (sending) return
@@ -301,7 +371,13 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
       <button type="button" className="learning-note-close" aria-label="关闭学习笔记" disabled={sending}
         onClick={dismiss} autoFocus><Icon name="x" size={19} /></button>
     </header>
-    <div className="learning-note-main">
+    {!selection && ready && <nav className="learning-note-tabs" aria-label="笔记内容">
+      {tabs.map(({ id, label, count }) => <button type="button" key={id} aria-pressed={tab === id}
+        disabled={sending} onClick={() => switchTab(id)}>
+        {label}{!!count && <span>{count}</span>}
+      </button>)}
+    </nav>}
+    <div className="learning-note-main" ref={scrollable}>
       {editor.loading && <p role="status" className="learning-note-muted">正在读取笔记…</p>}
       {editor.loadError && <div role="alert" className="learning-note-error">
         <p>{editor.loadError}</p><button type="button" onClick={() => void editor.refresh()}>重新读取</button>
@@ -311,15 +387,8 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
           onConfirm={confirm} onCancel={cancelSelection} />}
       {!selection && (ready || localDraft) && <>
           {missingFocus && <p className="learning-note-muted" role="status">这条摘录已不在笔记中，可以继续查看笔记。</p>}
-          <div className="learning-note-row learning-note-editor-bar">
-            <div className="learning-note-switch" role="group" aria-label="笔记视图">
-              <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
-              <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
-            </div>
-            <span className="learning-note-muted" role="status">{status}</span>
-          </div>
           {ready && editor.conflict && editor.note && <div className="learning-note-error" role="alert">
-            <p>另一个窗口保存了新版本。下面保留了本窗口的草稿。</p>
+            <p>另一个窗口保存了新版本。正文中保留了本窗口的草稿。</p>
             <details><summary>查看已保存的版本</summary><pre>{editor.note.content || '（空白笔记）'}</pre></details>
             <div className="learning-note-actions">
               <button type="button" onClick={editor.discardDraft}>使用已保存版本</button>
@@ -330,49 +399,93 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
             <p>{editor.saveError}</p><button type="button" onClick={() => void editor.save()}>重试保存</button>
           </div>}
           {editor.draft && !editor.draftAvailable && <p role="alert" className="learning-note-error">当前窗口无法暂存草稿，请保持笔记打开直至保存完成。</p>}
-          {preview ? <section className="learning-note-preview" aria-label="笔记预览">
-            {content.trim() ? <Markdown content={content} allowImages={false} /> : <p>还没有写下正文。</p>}
-          </section>
-            : <label className="learning-note-label">笔记正文
-              <textarea ref={body} value={content} onChange={event => {
-                if ([...event.target.value].length <= noteLimit) editor.change(event.target.value)
-              }} placeholder="写下理解、实验或待查的问题，可使用 Markdown。" />
-            </label>}
-          {(branch || length >= noteLimit) && <div className="learning-note-row">
-            {branch && <button type="button" className="learning-note-link" disabled={!ready || !content.trim() || editor.conflict || editor.saving}
-              onClick={() => selectForCarry()}>带回主线</button>}
-            {length >= noteLimit && <span className="learning-note-muted">正文已达 {noteLimit} 字</span>}
-          </div>}
           {feedback && <div className="learning-note-row learning-note-feedback">
             <span role="status">{feedback}</span>
             {carried && <button type="button" className="learning-note-link" disabled={sending} onClick={openCarriedExcerpt}>查看阶段笔记</button>}
           </div>}
-          {ready && editor.note && editor.note.excerpts.length > 0 && <section className="learning-note-excerpts" aria-label="笔记摘录">
-            <h3 ref={excerptsTitle} tabIndex={-1}>摘录</h3>
-            <ol>{editor.note.excerpts.map(item => <li key={item.id} tabIndex={-1} data-excerpt-id={item.id}>
-              <p className="learning-note-origin">{item.origin.kind === 'branch' ? '来自分支 · ' : ''}{item.origin.title}</p>
-              {item.conclusion && <p className="learning-note-origin">阶段结论 · {item.conclusion.status === 'resolved' ? '已解决' : '待验证'}</p>}
+          {actionError && !removing && <p role="alert" className="learning-note-error">{actionError}</p>}
+          {tab === 'body' ? <>
+            <div className="learning-note-row learning-note-editor-bar">
+              <div className="learning-note-switch" role="group" aria-label="正文视图">
+                <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
+                <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
+              </div>
+              <span className="learning-note-muted" role="status">{status}</span>
+            </div>
+            {preview ? <section className="learning-note-preview" aria-label="笔记预览">
+              {content.trim() ? <Markdown content={content} allowImages={false} /> : <p>还没有写下正文。</p>}
+            </section>
+              : <label className="learning-note-label">笔记正文
+                <textarea ref={body} value={content} onChange={event => {
+                  if ([...event.target.value].length > noteLimit) return
+                  setChosenTab('body')
+                  editor.change(event.target.value)
+                }} placeholder="写下理解、实验或待查的问题，可使用 Markdown。" />
+              </label>}
+            {(branch || length >= noteLimit) && <div className="learning-note-row">
+              {branch && <button type="button" className="learning-note-link" disabled={!ready || !content.trim() || editor.conflict || editor.saving}
+                onClick={() => selectForCarry()}>带回主线</button>}
+              {length >= noteLimit && <span className="learning-note-muted">正文已达 {noteLimit} 字</span>}
+            </div>}
+          </> : <section className="learning-note-excerpts" aria-label={tab === 'conclusions' ? '阶段结论' : '笔记摘录'}>
+            {tab === 'conclusions' && conclusions.length > 0 && <div className="learning-note-filters" role="group" aria-label="结论状态">
+              {conclusionFilters.map(({ value, label }) => <button key={value} type="button" aria-pressed={conclusionFilter === value}
+                disabled={sending} onClick={() => {
+                  setConclusionFilter(value)
+                  setRemoving(undefined)
+                  setActionError('')
+                }}>{label}</button>)}
+            </div>}
+            {tab === 'excerpts' && excerpts.length > 0 && <>
+              <label className="learning-note-search">
+                <Icon name="search" size={17} />
+                <input type="search" aria-label="搜索摘录" placeholder="搜索摘录或出处" value={query} disabled={sending}
+                  onChange={event => {
+                    setQuery(event.target.value)
+                    setRemoving(undefined)
+                    setActionError('')
+                  }} />
+              </label>
+              {terms.length > 0 && visibleEntries.length > 0 &&
+                <span className="visually-hidden" role="status">找到 {visibleEntries.length} 条摘录</span>}
+            </>}
+            {!visibleEntries.length && <p className="learning-note-empty" role="status">{tab === 'conclusions'
+              ? conclusions.length ? '这个状态下暂无结论。' : '把分支中的结论带回主线后，会显示在这里。'
+              : excerpts.length ? '没有匹配的摘录。' : '在问答或知识卡片中选择「摘到笔记」，即可在这里回看。'}</p>}
+            {visibleEntries.length > 0 && <ol>{visibleEntries.map(item => <li key={item.id} tabIndex={-1} data-excerpt-id={item.id}
+              data-conclusion-status={item.conclusion?.status}>
+              <div className="learning-note-entry-meta">
+                {item.conclusion && <span className="learning-note-entry-status">{item.conclusion.status === 'resolved' ? '已解决' : '待验证'}</span>}
+                <p className="learning-note-origin">{item.origin.title}</p>
+              </div>
               {item.conclusion ? <p className="learning-note-conclusion-text">{item.text}</p> : <Markdown content={item.text} allowImages={false} />}
-              {item.conclusion && <p className="learning-note-conclusion-next"><strong>下一步</strong> {item.conclusion.next_step}</p>}
-              <Sources sources={item.citations.map(value => value.source)} numbers={item.citations.map(value => value.number)} />
-              {!item.conclusion && <MissingCitations content={item.text} kept={item.citations.map(value => value.number)} />}
-              <div className="learning-note-excerpt-links">
-                {item.origin.kind === 'branch' && <button type="button" className="learning-note-link" onClick={() => visit(item.origin)}>查看来源分支笔记</button>}
-                {item.origin.card_id && <button type="button" className="learning-note-link" onClick={() => visit(item.origin, true)}>查看原卡片</button>}
-                {item.origin.message_id && <button type="button" className="learning-note-link"
-                  onClick={() => visit(item.conclusion ? { ...item.origin, kind: 'message' } : item.origin)}>{item.conclusion ? '回看原提问' : '定位原消息'}</button>}
-                {item.conclusion && <button type="button" className="learning-note-link" disabled={sending || !onContinueConclusion}
+              {item.conclusion && <div className="learning-note-next-step">
+                <p className="learning-note-conclusion-next"><strong>下一步</strong> {item.conclusion.next_step}</p>
+                <button type="button" className="learning-note-entry-action" disabled={sending || !onContinueConclusion}
                   onClick={() => {
                     if (sending || !item.conclusion || !onContinueConclusion) return
                     dismiss()
                     onContinueConclusion({ ...item, conclusion: item.conclusion })
-                  }}>从这里继续</button>}
+                  }}><Icon name="arrowRight" size={14} />从这里继续</button>
+              </div>}
+              <Sources sources={item.citations.map(value => value.source)} numbers={item.citations.map(value => value.number)} />
+              {!item.conclusion && <MissingCitations content={item.text} kept={item.citations.map(value => value.number)} />}
+              <div className="learning-note-excerpt-links">
+                {!item.conclusion && <button type="button" className="learning-note-entry-action" disabled={sending} onClick={() => askAboutExcerpt(item)}>
+                  <Icon name="pencil" size={14} />用这段自测
+                </button>}
+                {item.origin.kind === 'branch' && <button type="button" className="learning-note-link" onClick={() => visit(item.origin)}>查看来源分支笔记</button>}
+                {item.origin.card_id && <button type="button" className="learning-note-link" onClick={() => visit(item.origin, true)}>查看原卡片</button>}
+                {item.origin.message_id && <button type="button" className="learning-note-link"
+                  onClick={() => visit(item.conclusion ? { ...item.origin, kind: 'message' } : item.origin)}>{item.conclusion ? '回看原提问' : '定位原消息'}</button>}
                 {branch && <button type="button" className="learning-note-link" disabled={sending} onClick={() => selectForCarry(item)}>带回主线</button>}
                 {removing !== item.id && <button type="button" className="learning-note-link learning-note-remove" data-remove-excerpt
-                  disabled={sending || editor.saving} onClick={() => { setRemoving(item.id); setActionError('') }}>移除摘录</button>}
+                  disabled={sending || editor.saving} onClick={() => { setRemoving(item.id); setActionError('') }}>
+                  {item.conclusion ? '移除结论' : '移除摘录'}
+                </button>}
               </div>
-              {removing === item.id && <div className="learning-note-remove-confirm" role="group" aria-label="确认移除摘录">
-                <p>从这份笔记移除这条摘录？</p>
+              {removing === item.id && <div className="learning-note-remove-confirm" role="group" aria-label={item.conclusion ? '确认移除结论' : '确认移除摘录'}>
+                <p>从这份笔记移除这条{item.conclusion ? '结论' : '摘录'}？</p>
                 {actionError && <p className="learning-note-error" role="alert">{actionError}</p>}
                 <div className="learning-note-actions">
                   <button type="button" ref={cancelRemove} disabled={sending} onClick={cancelRemoval}>取消</button>
@@ -380,7 +493,7 @@ export function LearningNotes({ userID, goalID, nodeID, title, branch, request, 
                     onClick={() => void removeExcerpt(item)}>{sending ? '正在移除…' : '确认移除'}</button>
                 </div>
               </div>}
-            </li>)}</ol>
+            </li>)}</ol>}
           </section>}
         </>}
     </div>

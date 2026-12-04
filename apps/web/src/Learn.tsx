@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type NoteOrigin, type StageConclusion, type Step } from './api'
+import { createBranch, errorMessage, listBranches, type Branch, type BranchInput, type BranchLocation, type CompanionState, type Goal, type Message, type NoteExcerpt, type NoteOrigin, type StageConclusion, type Step } from './api'
 import type { LearningConversation } from './LearningConversation'
 import { Icon } from './Icon'
 import { ChatComposer, learningPrompts } from './ChatComposer'
@@ -403,6 +403,16 @@ export function Learn({
       text: message.content, citations: message.sources.map((source, index) => ({ number: index + 1, source })) })
   }
 
+  function prepareExcerptQuestion(item: NoteExcerpt) {
+    const prompt = `请根据这段笔记出一道理解题，等我回答后再给反馈。\n\n笔记摘录：\n${item.text}`
+    const existing = draft.trimEnd()
+    const next = existing.endsWith(prompt) ? existing : [existing, prompt].filter(Boolean).join('\n\n')
+    if (next.length > 8000) return false
+    updateDraft(next)
+    requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
+    return true
+  }
+
   function visitNoteOrigin(origin: NoteOrigin, card?: boolean) {
     if (card && origin.card_id) {
       knowledge.showCard(origin.card_id)
@@ -632,6 +642,7 @@ export function Learn({
         onEdit={() => openNotes()} onDismiss={() => setNotePanel(undefined)} onUnauthorized={onUnauthorized}
         onOrigin={visitNoteOrigin} onOpenNote={onOpenNote}
         onConclusionsChanged={() => setConclusionsRevision(revision => revision + 1)}
+        onExcerptQuestion={prepareExcerptQuestion}
         onContinueConclusion={streaming || loading || recovering ? undefined : continueFromConclusion} />
       {branch && conclusionDraftScope === readingScope && <ConclusionDraftDialog key={readingScope} goalID={goal.id}
         branchID={branch.id} branchTitle={branch.title} onUnauthorized={onUnauthorized}
