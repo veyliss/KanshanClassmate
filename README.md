@@ -59,6 +59,19 @@ LEARNING_DATA_SOURCE="$PWD/server/api/data/compose" docker compose up --build -d
 
 公网 HTTPS 部署设置 `COOKIE_SECURE=true`，匿名会话以 HttpOnly Cookie 保留 30 天。阶段完成固定获得 10 XP，同一阶段只奖励一次。记忆删除会令后续教学跳过删除前的对话上下文，历史仍能在学习空间查看。
 
+## 桌面内测包
+
+在 GitHub Actions 手动运行 **Desktop internal builds**，下载 Windows x64 `.exe` 或 Apple Silicon `.dmg` 构建产物。可填写可选的 `web_url`，或通过仓库变量 `DESKTOP_DEFAULT_WEB_URL` 配置默认 HTTPS 地址。macOS 内测包使用临时签名，Windows 内测包使用未签名的安装器。
+
+首次打开时，如果包内没有默认地址，会提示填写学习空间地址。也可以在系统托盘的「学习空间地址…」中修改。远程服务使用 HTTPS，本机 Compose 使用 `http://127.0.0.1:8088`。连接成功后会保存地址。开发调试可用 `DESKTOP_WEB_URL` 临时覆盖。
+
+本地安装依赖后，可在对应平台构建。产物保存在 `apps/desktop/dist/`。需要预填地址时，可在构建环境设置 `DESKTOP_DEFAULT_WEB_URL`。
+
+```sh
+npm run package:desktop -- --mac --arm64
+npm run package:desktop -- --win --x64
+```
+
 ## 工程地图
 
 | 位置 | 用途 |

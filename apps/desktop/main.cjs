@@ -1,18 +1,12 @@
 const path = require('node:path')
 const fs = require('node:fs')
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, screen, session, shell, Tray } = require('electron')
 const { fitPetIntoWorkArea, planWalk, planReturn, walkPosition } = require('./pet-walk.cjs')
-
-function workspaceOrigin() {
-  const url = new URL(process.env.DESKTOP_WEB_URL || 'http://127.0.0.1:5173')
-  const localHTTP = url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-  if ((!localHTTP && url.protocol !== 'https:') || url.username || url.password) {
-    throw new Error('DESKTOP_WEB_URL 应为本机 HTTP 或 HTTPS 学习空间地址。')
-  }
-  return url.origin
-}
+const { normalizeWorkspaceOrigin, readWorkspaceOrigin, saveWorkspaceOrigin } = require('./workspace-config.cjs')
 
 let origin
+let connectionWindow
+let checkingConnection = false
 let quitting = false
 let pet
 let petHidden = false
@@ -100,8 +94,72 @@ async function load(window, url) {
     if (!window.isDestroyed() && (window !== pet || !petHidden)) window.show()
   } catch {
     if (window.isDestroyed()) return
-    dialog.showErrorBox('学习空间打开失败', '请确认学习空间已启动：' + origin)
     window.close()
+    showConnectionSettings('学习空间打开失败，请检查网络或修改地址后重试。')
+  }
+}
+
+function workspaceConfigFile() {
+  return path.join(app.getPath('userData'), 'workspace.json')
+}
+
+function showConnectionSettings(error = '') {
+  if (quitting) return
+  if (connectionWindow && !connectionWindow.isDestroyed()) {
+    if (error) connectionWindow.webContents.send('connection:error', error)
+    if (!connectionWindow.webContents.isLoading()) connectionWindow.show()
+    return
+  }
+  const window = new BrowserWindow({
+    title: '学习空间地址', width: 480, height: 300, useContentSize: true, show: false, resizable: false,
+    backgroundColor: '#f7f6eb', autoHideMenuBar: true,
+    webPreferences: { ...webPreferences, preload: path.join(__dirname, 'connection', 'preload.cjs') },
+  })
+  connectionWindow = window
+  window.webContents.on('will-frame-navigate', event => event.preventDefault())
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.once('ready-to-show', () => window.show())
+  window.on('closed', () => { connectionWindow = undefined })
+  void window.loadFile(path.join(__dirname, 'connection', 'index.html'), {
+    query: { address: origin || '', error },
+  }).catch(() => {
+    if (window.isDestroyed()) return
+    window.close()
+    dialog.showErrorBox('学习空间设置打开失败', '请重新安装看山同学后重试。')
+  })
+}
+
+async function connectWorkspace(event, value) {
+  const window = connectionWindow
+  if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+      !event.senderFrame || event.senderFrame !== window.webContents.mainFrame) return '请从学习空间设置重新连接。'
+  if (checkingConnection) return '正在检查地址，请稍后重试。'
+
+  let nextOrigin
+  try { nextOrigin = normalizeWorkspaceOrigin(value) } catch (error) { return error.message }
+  checkingConnection = true
+  try {
+    try {
+      const response = await net.fetch(nextOrigin + '/api/v1/health', {
+        credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
+      })
+      if (!response.ok || (await response.json())?.status !== 'ok') return '学习服务暂不可用，请确认地址后重试。'
+    } catch {
+      return '无法连接学习服务，请检查地址和网络后重试。'
+    }
+    if (quitting || window.isDestroyed()) return
+    try { saveWorkspaceOrigin(workspaceConfigFile(), nextOrigin) } catch {
+      return '无法保存学习空间地址，请检查本机存储后重试。'
+    }
+    if (nextOrigin !== origin) {
+      if (pet && !pet.isDestroyed()) pet.destroy()
+      if (workspace && !workspace.isDestroyed()) workspace.destroy()
+      origin = nextOrigin
+    }
+    window.close()
+    openPet()
+  } finally {
+    checkingConnection = false
   }
 }
 
@@ -423,13 +481,16 @@ function updateTrayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示桌宠', enabled: !shown, click: openPet },
     { label: '隐藏桌宠', enabled: shown, click: hidePet },
+    { label: '学习空间地址…', click: () => showConnectionSettings() },
     { type: 'separator' },
     { label: '退出', role: 'quit' },
   ]))
 }
 
 function createTray() {
-  const icon = nativeImage.createFromPath(path.join(__dirname, '../../assets/liu-kanshan/animations/idle-still.png'))
+  const imagePath = app.isPackaged ? path.join(process.resourcesPath, 'tray', 'idle-still.png')
+    : path.join(__dirname, '../../assets/liu-kanshan/animations/idle-still.png')
+  const icon = nativeImage.createFromPath(imagePath)
     .crop({ x: 68, y: 47, width: 195, height: 272 }).resize({ height: 18, quality: 'best' })
   tray = new Tray(icon)
   tray.setToolTip('看山同学桌宠')
@@ -450,6 +511,7 @@ function hidePet() {
 
 function openPet() {
   if (quitting) return
+  if (!origin) return showConnectionSettings()
   if (pet && !pet.isDestroyed()) {
     if (petHidden) {
       petHidden = false
@@ -567,10 +629,19 @@ function fromWindow(event, window, allowBlank = false) {
 }
 
 app.whenReady().then(() => {
-  origin = workspaceOrigin()
+  let connectionError
+  try {
+    origin = readWorkspaceOrigin(workspaceConfigFile(), {
+      override: process.env.DESKTOP_WEB_URL,
+      fallback: app.isPackaged ? require('./package.json').defaultWebURL : 'http://127.0.0.1:5173',
+    })
+  } catch (error) {
+    connectionError = error.message
+  }
   savedPetPosition = readPetPosition()
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
+  ipcMain.handle('connection:connect', connectWorkspace)
   ipcMain.on('pet:expand', (event, expanded) => {
     if (!fromWindow(event, pet) || typeof expanded !== 'boolean' || (petHidden && expanded)) return
     if (petWalk) {
@@ -639,7 +710,8 @@ app.whenReady().then(() => {
     if (changes.includes('bounds') || changes.includes('workArea')) fitAfterDisplayChange(display)
   })
   createTray()
-  openPet()
+  if (connectionError) showConnectionSettings(connectionError)
+  else openPet()
   app.on('activate', (_event, hasVisibleWindows) => {
     if (!petHidden || !hasVisibleWindows) openPet()
   })

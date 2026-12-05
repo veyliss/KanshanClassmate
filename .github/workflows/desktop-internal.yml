@@ -1,0 +1,54 @@
+name: Desktop internal builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      web_url:
+        description: Optional default Web address (HTTPS)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-2025
+            target: --win --x64
+            artifact: windows-x64
+            files: apps/desktop/dist/*.exe
+          - name: macOS Apple Silicon
+            runner: macos-15
+            target: --mac --arm64
+            artifact: macos-arm64
+            files: apps/desktop/dist/*.dmg
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --workspace @kanshan/desktop
+      - run: npm run test:desktop
+      - name: Build installer
+        env:
+          DESKTOP_DEFAULT_WEB_URL: ${{ inputs.web_url || vars.DESKTOP_DEFAULT_WEB_URL }}
+        run: npm run package:desktop -- ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kanshan-desktop-${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'" />
+  <title>学习空间地址</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font: 14px/1.5 system-ui, sans-serif; color: #23382d; background: #f7f6eb; }
+    h1 { margin: 0 0 14px; font-size: 20px; }
+    label { display: block; margin-bottom: 6px; font-weight: 600; }
+    input { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #91a397; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+    p { margin: 6px 0 12px; }
+    #status { min-height: 21px; color: #873a31; }
+    button { padding: 8px 18px; border: 0; border-radius: 6px; background: #305d43; color: #fff; font: inherit; cursor: pointer; }
+    button:disabled { opacity: 0.64; cursor: wait; }
+    :focus-visible { outline: 2px solid #457c55; outline-offset: 2px; }
+    .actions { text-align: right; }
+  </style>
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <h1>连接学习空间</h1>
+  <form>
+    <label for="address">Web 地址</label>
+    <input id="address" type="url" maxlength="2048" required autofocus spellcheck="false" autocomplete="off" placeholder="https://app.example.com" aria-describedby="hint" />
+    <p id="hint">请输入你信任的看山同学服务地址。本机 Compose 可用 http://127.0.0.1:8088。</p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div class="actions"><button type="submit">连接</button></div>
+  </form>
+</body>
+</html>

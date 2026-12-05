@@ -8,7 +8,9 @@
     "dev:desktop": "npm run dev --workspace @kanshan/desktop",
     "dev:api": "cd server/api && go run ./cmd/api -env-file-if-exists ../../.env",
     "build:web": "npm run build --workspace @kanshan/web",
+    "package:desktop": "npm run package --workspace @kanshan/desktop --",
     "check:web": "npm run typecheck --workspace @kanshan/web",
+    "test:desktop": "npm run test --workspace @kanshan/desktop",
     "test:web": "npm run test --workspace @kanshan/web",
     "test:api": "cd server/api && go test ./...",
     "zhihu:tools": "cd server/api && go run ./cmd/zhihu-tools"

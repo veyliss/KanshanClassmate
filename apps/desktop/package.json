@@ -2,11 +2,15 @@
   "name": "@kanshan/desktop",
   "private": true,
   "version": "0.1.0",
+  "description": "看山同学桌面学习伙伴",
   "main": "main.cjs",
   "scripts": {
-    "dev": "electron ."
+    "dev": "electron .",
+    "test": "node --test",
+    "package": "electron-builder --config electron-builder.config.js --publish never"
   },
   "devDependencies": {
-    "electron": "43.8.13"
+    "electron": "43.8.13",
+    "electron-builder": "26.18.0"
   }
 }
