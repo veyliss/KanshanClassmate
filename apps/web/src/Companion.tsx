@@ -12,6 +12,9 @@ import lookAround from '../../../assets/liu-kanshan/animations/look-around.gif'
 import wakeUp from '../../../assets/liu-kanshan/animations/wake-up.gif'
 import headPat from '../../../assets/liu-kanshan/animations/head-pat.gif'
 import highFive from '../../../assets/liu-kanshan/animations/high-five.png'
+import stretch from '../../../assets/liu-kanshan/animations/stretch.png'
+import headTilt from '../../../assets/liu-kanshan/animations/head-tilt.png'
+import sitDown from '../../../assets/liu-kanshan/animations/sit-down.png'
 import type { CompanionState } from './api'
 import type { PetOutfit } from './PetWardrobe'
 import './companion-motion.css'
@@ -23,6 +26,9 @@ const gestureClips = {
   wake: { src: wakeUp, duration: 900 },
   pat: { src: headPat, duration: 1060 },
   highFive: { src: highFive, duration: 1100 },
+  stretch: { src: stretch, duration: 1410 },
+  tilt: { src: headTilt, duration: 1200 },
+  sit: { src: sitDown, duration: 3100 },
 }
 const poseLoadTimeout = 2500
 const gestureBlobs = new Map<string, Promise<Blob>>()

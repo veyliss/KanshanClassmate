@@ -264,14 +264,14 @@ function destroyPetPanel() {
   if (window && !window.isDestroyed()) window.destroy()
 }
 
-function finishPetWalk(notify = true) {
+function finishPetWalk(notify = true, returnToStart = true) {
   if (!petWalk) return
   const { start, timer, window } = petWalk
   clearInterval(timer)
-  if (!window.isDestroyed()) movePetFigure(start)
+  if (returnToStart && !window.isDestroyed()) movePetFigure(start)
   petWalk = undefined
   if (notify && !window.isDestroyed()) {
-    arrangePet(false)
+    if (returnToStart) arrangePet(false)
     window.webContents.send('pet:walking', 'stopped')
   }
 }
@@ -284,7 +284,7 @@ function movePetFigure(point) {
 }
 
 function beginPetDrag(x, y) {
-  if (petWalk || !Number.isFinite(x) || !Number.isFinite(y)) return
+  if ((petWalk && petWalk.range !== 'roam') || !Number.isFinite(x) || !Number.isFinite(y)) return
   clearTimeout(petMoveTimer)
   petMoveTimer = undefined
   const { width, height } = petLayout.figure
@@ -299,6 +299,8 @@ function beginPetDrag(x, y) {
 function movePetDrag(x, y, dropping = false) {
   const drag = petDrag
   if (!drag || !Number.isFinite(x) || !Number.isFinite(y)) return
+  // The drag takes over at the current point, without snapping back to the start of the walk.
+  if (petWalk) finishPetWalk(true, false)
   const pointer = { x: Math.round(x), y: Math.round(y) }
   const position = { x: pointer.x - drag.offsetX, y: pointer.y - drag.offsetY }
   drag.moved = true
@@ -341,7 +343,7 @@ function stepPetWalk(walk, now = performance.now()) {
   }
 }
 
-function startPetWalk(automatic) {
+function startPetWalk(automatic, range) {
   if (quitting || petHidden || petWalk || petDrag || (automatic && (petLayout.expanded || petMoveTimer))) return
   clearTimeout(petMoveTimer)
   petMoveTimer = undefined
@@ -349,10 +351,10 @@ function startPetWalk(automatic) {
   const figure = figureOnScreen()
   const display = screen.getDisplayMatching(figure)
   const start = fitPetIntoWorkArea(figure, display.workArea)
-  const legs = planWalk(start, display.workArea)
+  const legs = planWalk(start, display.workArea, range)
   const now = performance.now()
   const walk = {
-    window: pet, start, displayID: display.id, legs, lastFrameAt: now, elapsed: 0, travelled: 0,
+    window: pet, start, displayID: display.id, range, legs, lastFrameAt: now, elapsed: 0, travelled: 0,
   }
   petWalk = walk
   stepPetWalk(walk, now)
@@ -586,7 +588,9 @@ app.whenReady().then(() => {
       endPetDrag()
     } else if (request?.phase === 'cancel') endPetDrag()
   })
-  ipcMain.on('pet:start-walk', (event, automatic) => { if (fromWindow(event, pet)) startPetWalk(automatic === true) })
+  ipcMain.on('pet:start-walk', (event, automatic, range) => {
+    if (fromWindow(event, pet)) startPetWalk(automatic === true, range === 'roam' ? 'roam' : 'near')
+  })
   ipcMain.on('pet:return-from-walk', (event, immediately) => {
     if (!fromWindow(event, pet)) return
     if (immediately === true) finishPetWalk()

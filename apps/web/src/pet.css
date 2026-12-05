@@ -232,7 +232,7 @@ html.pet-window, .pet-window body, .pet-window #root {
   background: #f9fbf6; color: var(--accent); font-size: 11px; line-height: 1.35;
 }
 .desk-pet .pet-moods button:hover:enabled { background: white; }
-.pet-play-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(57px, 1fr)); gap: 6px; }
+.pet-play-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(64px, 100%), 1fr)); gap: 6px; }
 .desk-pet .pet-play-actions button {
   display: grid; place-items: center; gap: 3px; min-height: 48px; padding: 5px 3px;
   color: var(--accent); border: 1px solid #cfdbcc; background: #f2f7ef; font-size: 12px;

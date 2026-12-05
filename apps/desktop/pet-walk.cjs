@@ -3,6 +3,7 @@ function clamp(value, min, max) {
 }
 
 const lapLength = 128
+const roamLength = 272
 const pace = 0.083 // screen pixels per millisecond
 const rampTime = 185
 const turnTime = 280
@@ -30,18 +31,25 @@ function homeward(at, start, facing, look = 0) {
   return [turn(at, facing, homeFacing, 'returning', look), stride(at, start, 'returning'), turn(start, homeFacing, 1, 'returning')]
 }
 
-function planWalk(bounds, area) {
+function planWalk(bounds, area, range = 'near') {
   const start = fitPetIntoWorkArea(bounds, area)
   const left = start.x - area.x
   const right = Math.max(0, area.x + area.width - bounds.width - start.x)
   const facing = right >= left ? 1 : -1
   const space = Math.max(left, right)
-  const length = Math.min(lapLength, Math.max(0, Math.floor(space - 8)))
+  const roaming = range === 'roam'
+  const length = Math.min(roaming ? roamLength : lapLength, Math.max(0, Math.floor(space - 8)))
   const destination = { x: start.x + facing * length, y: start.y }
   const look = { kind: 'look', from: destination, to: destination, phase: 'looking', duration: 680, length: 0, facing: length ? facing : 1 }
   if (!length) return [look]
+  const outbound = [stride(start, destination, 'walking')]
+  if (roaming && length > lapLength) {
+    const stop = { x: start.x + facing * Math.round(length * .48), y: start.y }
+    outbound.splice(0, 1, stride(start, stop, 'walking'), { ...look, from: stop, to: stop, duration: 800 },
+      stride(stop, destination, 'walking'))
+  }
   return [
-    turn(start, 1, facing, 'walking'), stride(start, destination, 'walking'), look,
+    turn(start, 1, facing, 'walking'), ...outbound, look,
     ...homeward(destination, start, facing),
   ]
 }

@@ -81,3 +81,14 @@ test('a work area with no room to move stays at the fitted starting point', () =
   assert.equal(frame.effort, 0)
   assert.deepEqual(walkPosition(route, duration(route)), { x: fitted.x, y: fitted.y, done: true })
 })
+
+test('the optional longer walk pauses twice, stays on screen and returns to its start', () => {
+  const route = planWalk(bounds, area, 'roam')
+  assert.equal(route.filter(leg => leg.phase === 'looking').length, 2)
+  assert(Math.max(...route.map(leg => Math.abs(leg.to.x - bounds.x))) > 128)
+  for (let time = 0; time < duration(route); time += 16) {
+    const frame = walkPosition(route, time)
+    assert(frame.x >= area.x && frame.x + bounds.width <= area.x + area.width)
+  }
+  assert.deepEqual(walkPosition(route, duration(route)), { x: bounds.x, y: bounds.y, done: true })
+})
