@@ -4,6 +4,12 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, screen, ses
 const { fitPetIntoWorkArea, planWalk, planReturn, walkPosition } = require('./pet-walk.cjs')
 const { normalizeWorkspaceOrigin, readWorkspaceOrigin, saveWorkspaceOrigin } = require('./workspace-config.cjs')
 
+const isWindows = process.platform === 'win32'
+if (isWindows && !app.requestSingleInstanceLock()) {
+  app.quit()
+  return
+}
+
 let origin
 let connectionWindow
 let checkingConnection = false
@@ -22,6 +28,7 @@ let tray
 let savedPetPosition
 let workspace
 let workspaceLearningReady = false
+let workspaceQuestionPending = false
 const learningRequests = []
 let companionState = 'idle'
 const companionStates = new Set(['idle', 'happy', 'thinking', 'encouraging', 'sleepy', 'curious'])
@@ -91,7 +98,9 @@ function makeWindow(options) {
 async function load(window, url) {
   try {
     await window.loadURL(url)
-    if (!window.isDestroyed() && (window !== pet || !petHidden)) window.show()
+    if (quitting || window.isDestroyed() || (window === pet && petHidden)) return
+    if (window === pet && isWindows) window.showInactive()
+    else window.show()
   } catch {
     if (window.isDestroyed()) return
     window.close()
@@ -157,7 +166,7 @@ async function connectWorkspace(event, value) {
       origin = nextOrigin
     }
     window.close()
-    openPet()
+    openDesktop()
   } finally {
     checkingConnection = false
   }
@@ -479,6 +488,7 @@ function updateTrayMenu() {
   if (!tray || quitting) return
   const shown = !!pet && !petHidden
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开学习空间', click: () => openWorkspace() },
     { label: '显示桌宠', enabled: !shown, click: openPet },
     { label: '隐藏桌宠', enabled: shown, click: hidePet },
     { label: '学习空间地址…', click: () => showConnectionSettings() },
@@ -533,6 +543,7 @@ function openPet() {
   pet = makeWindow({
     title: '桌宠', width: size, height: size,
     x: position.x, y: position.y,
+    skipTaskbar: isWindows,
     alwaysOnTop: true, acceptFirstMouse: true, frame: false,
     transparent: true, backgroundColor: '#00000000', hasShadow: false,
     resizable: false, fullscreenable: false, maximizable: false,
@@ -581,11 +592,22 @@ function openPet() {
   void load(pet, origin + '/?view=pet')
 }
 
-function openWorkspace(question) {
+function openDesktop() {
+  openPet()
+  if (isWindows && origin) openWorkspace()
+}
+
+function openWorkspace(question = false) {
+  if (quitting) return
+  if (!origin) return showConnectionSettings()
   if (workspace && !workspace.isDestroyed()) {
     if (workspace.isMinimized()) workspace.restore()
-    workspace.show()
-    if (question) workspace.webContents.send('workspace:question')
+    if (workspace.isVisible()) workspace.focus()
+    else if (!workspace.webContents.isLoading()) workspace.show()
+    if (question) {
+      workspaceQuestionPending = true
+      deliverLearningRequests()
+    }
     return
   }
   workspace = makeWindow({
@@ -598,6 +620,7 @@ function openWorkspace(question) {
   workspace.on('closed', () => {
     workspace = undefined
     workspaceLearningReady = false
+    workspaceQuestionPending = false
     learningRequests.length = 0
     setCompanionState('idle')
   })
@@ -606,6 +629,10 @@ function openWorkspace(question) {
 
 function deliverLearningRequests() {
   if (!workspaceLearningReady || !workspace || workspace.isDestroyed()) return
+  if (workspaceQuestionPending) {
+    workspaceQuestionPending = false
+    workspace.webContents.send('workspace:question')
+  }
   for (const request of learningRequests.splice(0)) workspace.webContents.send('workspace:learning', request)
 }
 
@@ -628,7 +655,7 @@ function fromWindow(event, window, allowBlank = false) {
   return URL.canParse(frame.url) && new URL(frame.url).origin === origin
 }
 
-app.whenReady().then(() => {
+const ready = app.whenReady().then(() => {
   let connectionError
   try {
     origin = readWorkspaceOrigin(workspaceConfigFile(), {
@@ -711,11 +738,15 @@ app.whenReady().then(() => {
   })
   createTray()
   if (connectionError) showConnectionSettings(connectionError)
-  else openPet()
+  else openDesktop()
   app.on('activate', (_event, hasVisibleWindows) => {
     if (!petHidden || !hasVisibleWindows) openPet()
   })
 }).catch(error => { dialog.showErrorBox('桌面伙伴启动失败', error.message); app.quit() })
+
+if (isWindows) {
+  app.on('second-instance', () => { void ready.then(() => openWorkspace()) })
+}
 
 app.on('before-quit', () => {
   quitting = true

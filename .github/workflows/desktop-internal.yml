@@ -1,6 +1,9 @@
 name: Desktop internal builds
 
 on:
+  push:
+    tags:
+      - 'v[0-9]*'
   workflow_dispatch:
     inputs:
       web_url:
@@ -42,9 +45,21 @@ jobs:
       - run: npm ci --workspace @kanshan/desktop
       - run: npm run test:desktop
       - name: Build installer
+        shell: bash
         env:
-          DESKTOP_DEFAULT_WEB_URL: ${{ inputs.web_url || vars.DESKTOP_DEFAULT_WEB_URL }}
-        run: npm run package:desktop -- ${{ matrix.target }}
+          DESKTOP_DEFAULT_WEB_URL: ${{ inputs.web_url || vars.DESKTOP_DEFAULT_WEB_URL || (github.event_name == 'push' && 'https://kanshan.isno.top') || '' }}
+        run: |
+          version_args=()
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            version_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+            if [[ ! "$version" =~ $version_pattern ]]; then
+              echo "::error::Use a version tag such as v0.1.1 or v0.1.1-beta.1."
+              exit 1
+            fi
+            version_args+=("--config.extraMetadata.version=$version")
+          fi
+          npm run package:desktop -- ${{ matrix.target }} "${version_args[@]}"
       - uses: actions/upload-artifact@v7
         with:
           name: kanshan-desktop-${{ matrix.artifact }}
@@ -52,3 +67,76 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  release:
+    name: Draft Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: kanshan-desktop-*
+          path: release-assets
+          merge-multiple: true
+      - name: Attach installers to Release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          installers=(
+            "release-assets/KanshanClassmate-${version}-windows-x64.exe"
+            "release-assets/KanshanClassmate-${version}-macos-arm64.dmg"
+          )
+          for installer in "${installers[@]}"; do
+            if [[ ! -f "$installer" || ! -s "$installer" ]]; then
+              echo "::error::Missing installer $installer"
+              exit 1
+            fi
+          done
+
+          releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          draft=$(jq -c --arg tag "$tag" '
+            [.[][] | select(.tag_name == $tag)]
+            | if length == 0 then null
+              elif length == 1 and .[0].draft then .[0]
+              else error("The tag has a published release or multiple drafts.")
+              end
+          ' <<<"$releases")
+
+          if [[ "$draft" == null ]]; then
+            release_args=(--draft --verify-tag --generate-notes --title "看山同学 $tag")
+            if [[ "${version%%+*}" == *-* ]]; then
+              release_args+=(--prerelease)
+            fi
+            gh release create "$tag" "${installers[@]}" --repo "$GITHUB_REPOSITORY" "${release_args[@]}" \
+              --notes "构建记录见 [GitHub Actions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)。"
+            exit 0
+          fi
+
+          missing=()
+          for installer in "${installers[@]}"; do
+            name="${installer##*/}"
+            uploaded=$(jq -c --arg name "$name" '.assets[] | select(.name == $name)' <<<"$draft")
+            if [[ -z "$uploaded" ]]; then
+              missing+=("$installer")
+              continue
+            fi
+            digest="sha256:$(sha256sum "$installer" | cut -d ' ' -f 1)"
+            if ! jq -e --arg digest "$digest" '.digest == $digest' <<<"$uploaded" >/dev/null; then
+              echo "::error::The draft already contains a different $name."
+              exit 1
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            gh release upload "$tag" "${missing[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          jq -r '.html_url' <<<"$draft"

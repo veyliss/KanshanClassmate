@@ -14,7 +14,7 @@ if (process.isMainFrame) {
 contextBridge.exposeInMainWorld('kanshanDesktop', {
   expandPet: expanded => ipcRenderer.send('pet:expand', expanded === true),
   dragPet: request => ipcRenderer.send('pet:drag', request),
-  detachedPetCallout: true,
+  detachedPetCallout: process.platform !== 'win32',
   showPetPanel: revision => ipcRenderer.send('pet:show-panel', revision),
   startPetWalk: (automatic, range) => ipcRenderer.send('pet:start-walk', automatic === true, range),
   returnFromWalk: immediately => ipcRenderer.send('pet:return-from-walk', immediately === true),

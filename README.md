@@ -72,6 +72,17 @@ npm run package:desktop -- --mac --arm64
 npm run package:desktop -- --win --x64
 ```
 
+### 生成 Release 草稿
+
+将要发布的提交推送到 GitHub 后，再推送一个 `v` 开头的版本标签。例如用 `v0.1.1-beta.1` 构建首个预发布版本。
+
+```sh
+git tag -a v0.1.1-beta.1 -m "看山同学 v0.1.1-beta.1"
+git push origin v0.1.1-beta.1
+```
+
+工作流使用标签中的版本号构建 Windows x64 和 Apple Silicon 安装包。标签构建默认预填 `https://kanshan.isno.top`，也可以用仓库变量 `DESKTOP_DEFAULT_WEB_URL` 覆盖。两个构建都成功后，安装包会进入同一个 Release 草稿。带预发布后缀的标签会标为 Pre-release，确认草稿中的两个安装包和版本说明后再发布。
+
 ## 工程地图
 
 | 位置 | 用途 |
