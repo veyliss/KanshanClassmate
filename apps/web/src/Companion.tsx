@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { CSSProperties } from 'react'
 import idle from '../../../assets/liu-kanshan/animations/idle.gif'
 import thinking from '../../../assets/liu-kanshan/animations/use-computer.gif'
 import encouraging from '../../../assets/liu-kanshan/animations/wave.gif'
@@ -226,6 +227,8 @@ export function CompanionImage({ state, outfit, gesture, holdStill, onGestureEnd
       : poses.previous ? [poses.previous, poses.current] : [poses.current]
   return <span key={motion?.id} className="companion-motion" data-hopping={motion?.kind === 'hop' || undefined}
     data-nodding={motion?.kind === 'nod' || undefined}
+    data-playing={playbackSource && playbackSource !== still ? playback?.kind : undefined}
+    style={clip && playback ? { '--gesture-length': `${clip.duration}ms` } as CSSProperties : undefined}
     data-pose={state} data-gesture={gesture?.kind} onAnimationEnd={event => {
     if (motion && event.target === event.currentTarget) onGestureEnd?.(motion)
   }}>

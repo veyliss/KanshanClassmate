@@ -59,15 +59,21 @@ const idleCaptions = [
 const casualCaptionDuration = 4000
 const checkInCaptionDuration = 4000
 
-function useCaptionWindow(key: string | undefined, duration = casualCaptionDuration) {
-  const [visible, setVisible] = useState<string>()
+function useCaptionWindow(key: string | undefined, duration = casualCaptionDuration, ready = true) {
+  const [notice, setNotice] = useState<{ key: string; visible: boolean }>()
   useEffect(() => {
-    if (!key) return
-    setVisible(key)
-    const timer = setTimeout(() => setVisible(undefined), duration)
+    if (!key) setNotice(undefined)
+    else if (ready) setNotice(current => current?.key === key ? current : { key, visible: true })
+  }, [key, ready])
+
+  useEffect(() => {
+    if (!notice?.visible) return
+    const timer = setTimeout(() => {
+      setNotice(current => current === notice ? { ...notice, visible: false } : current)
+    }, duration)
     return () => clearTimeout(timer)
-  }, [key, duration])
-  return key !== undefined && visible === key
+  }, [notice, duration])
+  return ready && notice?.key === key && notice?.visible === true
 }
 
 declare global {
@@ -124,7 +130,7 @@ export function DesktopPet() {
   const [walkSaveFailed, setWalkSaveFailed] = useState(false)
   const [walkPhase, setWalkPhase] = useState<WalkPhase>('stopped')
   const [dragging, setDragging] = useState(false)
-  const [hovering, setHovering] = useState(false)
+  const [hoverNotice, setHoverNotice] = useState<string>()
   const walking = walkPhase !== 'stopped'
   const canGrab = !walking || walkPreferences.range === 'roam'
   const [state, setState] = useState<CompanionState>('idle')
@@ -186,12 +192,16 @@ export function DesktopPet() {
     ? { key: `answer:${search.result.id}`, text: '回答好了', view: 'search' as const, label: '查看回答' }
     : reviewRound && !reviewRound.flipped && !reviewRound.deadlineSeen && reviewRemaining === 0
       ? { key: `review:${reviewRound.deadline}`, text: '可以翻面了', view: 'review' as const, label: '查看复习卡片' } : undefined
-  const receiptVisible = useCaptionWindow(receipt?.key, 8500)
   const canAutoplay = displayState === 'idle' && canInteract && settings?.do_not_disturb === false
   const walkingGesture = !hasWalkFrames && walkPhase === 'looking' && gesture?.kind === 'peek'
   const gestureBlocked = breathingActive || displayState === 'sleepy' || (displayState === 'thinking' && gesture?.kind !== 'wake') ||
     (gesture?.kind !== 'wake' && ((walking && !walkingGesture) || focusRunning)) || (gesture?.automatic && !canAutoplay)
   const activeGesture = gestureBlocked ? undefined : gesture
+  const highFiving = activeGesture?.kind === 'highFive'
+  const highFiveFeedback = highFiving && (reducedMotion || gestureFallbackID === activeGesture.id)
+  const quiet = settings?.do_not_disturb !== false
+  const receiptVisible = useCaptionWindow(receipt?.key, 8500,
+    !quiet && !expanded && !walking && !dragging && displayState !== 'sleepy' && !highFiveFeedback)
   const canChat = canAutoplay && !expanded && !dragging && !receiptVisible && search.result?.status !== 'loading'
   const welcomeVisible = useCaptionWindow(greeting ? 'greeting' : undefined)
   const idleCaptionVisible = useCaptionWindow(idleCaptionIndex ? String(idleCaptionIndex) : undefined)
@@ -199,9 +209,8 @@ export function DesktopPet() {
   const walkingCaptionVisible = useCaptionWindow(walkPhase === 'returning' ? 'returning' : walking ? 'walking' : undefined)
   const focusCaptionVisible = useCaptionWindow(focusCaption ? focus.phase : undefined)
   const breathingCaptionVisible = useCaptionWindow(breathingActive ? 'breathing' : breathing.recentlyFinished ? 'finished' : undefined)
+  const hoverNoticeVisible = useCaptionWindow(hoverNotice)
   const idleMotionReady = canAutoplay && !expanded && !gesture && !reducedMotion
-  const highFiving = activeGesture?.kind === 'highFive'
-  const highFiveFeedback = highFiving && (reducedMotion || gestureFallbackID === activeGesture.id)
   const canAct = canInteract && !highFiving
   const playGesture = useCallback((kind: CompanionGesture, automatic = false) => {
     const next = { kind, automatic, id: nextPlaybackID.current++ }
@@ -695,7 +704,7 @@ export function DesktopPet() {
   const step = goal?.steps.find(item => item.id === home?.current_step_id)
   const title = error ? '学习进度暂不可用' : goal?.title || (home ? '还没有学习目标' : '正在读取学习进度…')
   const description = error || (goal ? step?.title || '所有阶段已完成' : '打开学习空间，开始今天的学习。')
-  const walkCaption = walking && (walkingCaptionVisible || hovering)
+  const walkCaption = walking && (walkingCaptionVisible || hoverNoticeVisible)
     ? (walkPhase === 'returning' ? '正在返回…' : '散步中 · 点我返回') : undefined
   const idleCaption = canChat && (welcomeVisible && greeting
     ? (greeting.goal_id ? '回来啦，接着学吧。' : '欢迎回来。')
@@ -705,10 +714,9 @@ export function DesktopPet() {
   const breathingCaption = breathingActive ? `一起放松 ${clockText(breathing.remaining)}`
     : breathing.recentlyFinished ? '好了，按你的节奏回来。' : undefined
   const moodCaption = checkInRemaining > 0 ? checkIn?.reply : undefined
-  const quiet = settings?.do_not_disturb !== false
-  const receiptCaption = receiptVisible && !quiet && !walking ? receipt?.text : undefined
-  const focusMessage = !quiet && (focusCaptionVisible || hovering) ? focusCaption : undefined
-  const breathingMessage = breathingCaptionVisible || hovering ? breathingCaption : undefined
+  const receiptCaption = receiptVisible ? receipt?.text : undefined
+  const focusMessage = !quiet && (focusCaptionVisible || hoverNoticeVisible) ? focusCaption : undefined
+  const breathingMessage = breathingCaptionVisible || hoverNoticeVisible ? breathingCaption : undefined
   const gestureMessage = activeGesture?.automatic && activeGesture.kind !== 'wake' ? undefined : gestureCaption
   const statusCaption = walkCaption || receiptCaption || breathingMessage || focusMessage || moodCaption || gestureMessage
   const caption = displayState === 'sleepy' ? restingCaptionVisible && companionCaptions.sleepy
@@ -753,7 +761,10 @@ export function DesktopPet() {
           aria-label={walkPhase === 'returning' ? '正在返回' : walking ? '结束散步并返回' : expanded ? '收起快捷面板' : panelPrompt} aria-expanded={expanded}
           aria-controls={expanded && panelRevision === undefined ? 'pet-panel' : undefined} onClick={togglePanel}
           onPointerDown={beginPetPointer} onPointerMove={movePetPointer}
-          onPointerEnter={() => setHovering(true)} onPointerLeave={() => { setHovering(false); leaveHead() }}
+          onPointerEnter={() => {
+            if (!expanded && (walking || focusCaption || breathingCaption)) setHoverNotice(String(performance.now()))
+          }}
+          onPointerLeave={() => { setHoverNotice(undefined); leaveHead() }}
           onPointerUp={finishPetPointer} onPointerCancel={finishPetPointer} onLostPointerCapture={finishPetPointer}
           onContextMenu={event => {
             event.preventDefault()

@@ -311,7 +311,8 @@ html.pet-window, .pet-window body, .pet-window #root {
 .pet-toggle .companion-motion > picture { position: relative; z-index: 1; }
 .pet-accessory { position: absolute; pointer-events: none; z-index: 2; }
 .pet-accessory[data-outfit="scarf"] {
-  left: 32%; top: 50%; width: 37%; height: 9%; transform: rotate(-5deg);
+  --outfit-top: 50%;
+  left: 32%; top: var(--outfit-top); width: 37%; height: 9%; transform: rotate(-5deg);
   border-radius: 42% 43% 43% 45%; background: linear-gradient(#4b8774, #296255 70%, #1e5146);
   box-shadow: 0 1px 2px #182d2655;
 }
@@ -321,7 +322,8 @@ html.pet-window, .pet-window body, .pet-window #root {
 }
 .companion-motion[data-pose="sleepy"] .pet-accessory[data-outfit="scarf"] { top: 60%; }
 .pet-accessory[data-outfit="glasses"] {
-  left: 41%; top: 32%; width: 13%; height: 13%; border: 2px solid #94643e; border-radius: 50%;
+  --outfit-top: 32%; --outfit-sit-drop: 14.5%;
+  left: 41%; top: var(--outfit-top); width: 13%; height: 13%; border: 2px solid #94643e; border-radius: 50%;
   background: #fff4b026; box-shadow: 0 1px 1px #4f342d45; transform: rotate(-10deg);
 }
 .pet-accessory[data-outfit="glasses"]::after {
@@ -330,11 +332,24 @@ html.pet-window, .pet-window body, .pet-window #root {
 }
 .companion-motion[data-pose="sleepy"] .pet-accessory[data-outfit="glasses"] { left: 45%; top: 42%; }
 .pet-accessory[data-outfit="backpack"] {
-  z-index: 0; left: 22%; top: 49%; width: 19%; height: 24%;
+  --outfit-top: 49%;
+  z-index: 0; left: 22%; top: var(--outfit-top); width: 19%; height: 24%;
   border-radius: 37% 30% 28% 23%; background: linear-gradient(105deg, #d4a082, #9c634e);
   box-shadow: inset 0 0 0 1px #89594388; transform: rotate(11deg);
 }
 .pet-accessory[data-outfit="backpack"]::after {
   position: absolute; content: ''; left: 12%; bottom: 13%; width: 56%; height: 36%;
   border-radius: 30%; background: #b77c5c; box-shadow: inset 0 1px #e0ad8a;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .companion-motion[data-playing="sit"] .pet-accessory {
+    animation: kanshan-outfit-sit var(--gesture-length) linear both;
+  }
+}
+/* Follow the clip's descent, two-second seated pose, and rise. */
+@keyframes kanshan-outfit-sit {
+  0%, 2%, 95%, 100% { top: var(--outfit-top); }
+  7%, 89% { top: calc(var(--outfit-top) + 3%); }
+  11%, 85% { top: calc(var(--outfit-top) + 9%); }
+  16%, 80% { top: calc(var(--outfit-top) + var(--outfit-sit-drop, 13.5%)); }
 }
