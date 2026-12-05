@@ -90,3 +90,11 @@ npm run package:desktop -- --win --x64
 3. 使用 [三分钟演示与回归脚本](docs/DEMO.md) 验收真实搜索、流式教学和跨次恢复。
 
 本地检查可运行 `npm run build:web`、`npm run test:web` 和 `npm run test:api`。Web 构建包含类型检查，Web 测试覆盖教学流程图解析与不完整内容回退，API 测试覆盖数据库迁移、重启后的归属约束与 XP 去重。
+
+## 许可证
+
+MIT 许可证仅适用于本仓库的原创代码。[许可证全文](LICENSE)
+
+刘看山原图由知乎提供，衍生图基于刘看山形象通过 GPT 生成。根据知乎赛事方的回复，原图和衍生图可在比赛期间随参赛项目公开发布，比赛结束后禁止商用。
+
+知乎黑客松 S3 于 2026 年 12 月 5 日开幕，12 月 19 日举行决赛路演。[官方赛程](https://hackathon-s3.event.zhihu.com/)
